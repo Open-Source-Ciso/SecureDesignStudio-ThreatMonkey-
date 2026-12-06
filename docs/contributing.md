@@ -47,9 +47,16 @@ package, `test:authentication` is an alias for it. Companion integrations have
 their own test command and are not required to run shared runtime tests.
 There is no generic `npm test` or lint script.
 
-There is no `overrides` block: the lockfile resolves a patched `shell-quote`
-(dev-only, through `concurrently`), and CI's `npm audit` fails on any new
-high-severity advisory. Standalone HTML uses
+The `ws` override pins the frontend's transitive WebSocket dependency to
+8.23.1, and Vite is pinned to 8.3.7 for their security fixes. The lockfile
+also resolves a patched `shell-quote` (dev-only, through `concurrently`),
+and CI's `npm audit` fails on any new high-severity advisory.
+Standalone builds use `scripts/vite-build.mjs BUILD_SINGLE_FILE=1` instead
+of `cross-env`. The launcher accepts only that flag, preserves the build
+environment, and starts the local Vite CLI directly with the current Node
+executable and no shell. Use Node 24 LTS and the documented npm commands;
+the launcher does not add another product mode.
+Standalone HTML uses
 the repository-owned `scripts/single-file-build.mjs` inliner rather than
 `vite-plugin-singlefile`, removing its unpatched `braces` dependency chain.
 The Vite 8 inliner embeds all emitted scripts/styles and fails if any emitted

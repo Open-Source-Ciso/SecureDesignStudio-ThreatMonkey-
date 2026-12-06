@@ -179,10 +179,15 @@ export function registerFindingsContracts({ getHarness }) {
       await panel.getByLabel("Search findings", { exact: true }).fill("Trace");
       await panel.getByRole("button", { name: "STRIDE Information disclosure, Saved notes / issues: 1 finding", exact: true }).click();
       await panel.getByRole("button", { name: "Clear selected evidence count", exact: true }).click();
+      assert.equal(await panel.locator("[data-findings-results]").evaluate(async heading => {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        return heading === heading.ownerDocument.activeElement;
+      }), true, "Clearing the evidence count returns focus to the results");
       assert.equal(await panel.getByLabel("Search findings", { exact: true }).inputValue(), "Trace");
       assert.equal(await panel.getByLabel("Findings status").inputValue(), "attention");
       assert.equal(await panel.locator(".ps-finding-card").count(), 1);
       await panel.getByLabel("Search findings", { exact: true }).fill("");
+      await until(() => panel.locator(".ps-finding-card").count().then(count => count === 6), "clearing search restores all findings");
       await panel.getByRole("button", { name: "Hide zero rows", exact: true }).click();
       assert.equal(await panel.locator("tbody tr").count(), 4);
       await panel.getByRole("button", { name: "Show all category rows", exact: true }).click();

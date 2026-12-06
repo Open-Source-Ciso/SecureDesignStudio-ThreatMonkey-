@@ -1,7 +1,7 @@
 {
   "name": "secure-design-studio",
   "private": true,
-  "version": "1.0.66",
+  "version": "1.0.67",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"
@@ -14,9 +14,9 @@
     "setup:ai": "node scripts/configure-local-ai.mjs",
     "dev:ai": "npm run setup:ai && npm --prefix api run build && concurrently --kill-others --names web,api-build,api \"vite --mode ai\" \"npm --prefix api run watch\" \"npm --prefix api run start\"",
     "dev:ai:local": "vite --mode ai",
-    "build": "tsc -b && vite build && cross-env BUILD_SINGLE_FILE=1 vite build",
+    "build": "tsc -b && vite build && node scripts/vite-build.mjs BUILD_SINGLE_FILE=1",
     "build:multi": "tsc -b && vite build",
-    "build:single": "tsc -b && cross-env BUILD_SINGLE_FILE=1 vite build",
+    "build:single": "tsc -b && node scripts/vite-build.mjs BUILD_SINGLE_FILE=1",
     "preview": "vite preview",
     "test:browser": "node --test tests/browser/contracts.test.mjs",
     "test:regression": "node --test --test-name-pattern=regression: tests/browser/contracts.test.mjs",
@@ -48,10 +48,12 @@
     "@vitejs/plugin-react": "6.0.3",
     "@xmldom/xmldom": "^0.9.12",
     "concurrently": "^10.0.6",
-    "cross-env": "^10.1.0",
     "playwright-core": "1.62.1",
     "typescript": "^5.6.3",
-    "vite": "8.3.5"
+    "vite": "8.3.7"
+  },
+  "overrides": {
+    "ws": "8.23.1"
   },
   "license": "MIT"
 }

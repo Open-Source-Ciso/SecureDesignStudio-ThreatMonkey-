@@ -1384,7 +1384,7 @@
       "scopes": [
         "Frontend"
       ],
-      "sourceUrl": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/ws/-/ws-8.23.1.tgz",
+      "sourceUrl": "https://registry.npmjs.org/ws/-/ws-8.23.1.tgz",
       "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==",
       "notices": [
         {

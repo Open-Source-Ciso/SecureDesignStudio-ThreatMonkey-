@@ -4,6 +4,7 @@ import { readFile, mkdtemp, writeFile, unlink, rmdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { distributionLicensePlugin } from "../../scripts/distribution-license.mjs";
+import { canonicalPackageSource } from "../../scripts/check-public-package-sources.mjs";
 
 const notices = JSON.parse(await readFile(new URL("../../src/data/runtimeDependencyNotices.json", import.meta.url), "utf8"));
 
@@ -81,7 +82,8 @@ test("dependency notices: every locked runtime dependency has complete versioned
       if (!path || pkg.dev) continue;
       const name = path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length);
       const key = `${name}@${pkg.version}`;
-      const record = expected.get(key) ?? { license: pkg.license, integrity: pkg.integrity, sourceUrl: pkg.resolved, scopes: [] };
+      const record = expected.get(key) ?? { license: pkg.license, integrity: pkg.integrity,
+        sourceUrl: Object.hasOwn(pkg, "resolved") ? pkg.resolved : canonicalPackageSource(name, pkg.version), scopes: [] };
       record.scopes.push(scope === "." ? "Frontend" : "API");
       expected.set(key, record);
     }

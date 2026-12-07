@@ -5,10 +5,13 @@ import { LibraryDetails, LibrarySummary } from "./LibraryDetails";
 import { SERVICES } from "../services";
 import templateNotice from "../data/vsdxTemplateNotice.json";
 import dependencyNotices from "../data/runtimeDependencyNotices.json";
+import { useAiProvider } from "../aiProvider";
 
 export function AboutDialog({ onClose, showLibraries = false }: { onClose: () => void; showLibraries?: boolean }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const ai = useAiProvider();
+  const selectedProvider = ai.capabilities?.providers.find(item => item.id === ai.provider);
 
   useEffect(() => {
     closeRef.current?.focus();
@@ -97,6 +100,9 @@ export function AboutDialog({ onClose, showLibraries = false }: { onClose: () =>
             </dd></div>
             <div><dt>Design Assistant service</dt><dd className="ps-service-notice" role={SERVICES.assistant.state === "invalid" ? "alert" : undefined}>
               {SERVICES.assistant.message}
+              {__PS_LOCAL_AI__ && <p>Selected AI provider: {selectedProvider
+                ? `${selectedProvider.label}. ${selectedProvider.message}`
+                : ai.error || "Checking provider configuration."}</p>}
               {SERVICES.assistant.enabled && <p>Endpoint: <code>{SERVICES.assistant.endpoint}</code>
                 {SERVICES.assistant.endpoint.startsWith("/") && " (same origin)"}</p>}
             </dd></div>

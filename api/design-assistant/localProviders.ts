@@ -6,6 +6,7 @@ import type { AiProviderId, AiProviderStatus } from "../../shared/aiProviders";
 
 const MAX_OUTPUT_BYTES = 1_000_000;
 const READINESS_TIMEOUT_MS = 1_500;
+const REGISTRY_TIMEOUT_MS = 5_000;
 const REQUEST_TIMEOUT_MS = 80_000;
 let active = false;
 
@@ -351,15 +352,42 @@ async function rejectManagedConfiguration(provider: "claude" | "codex", cwd: str
     throw new LocalProviderError(503, "Host-managed CLI configuration requires a separate isolation review. Use Azure instead.");
   }
   if (provider === "claude" && process.platform === "win32") {
-    const registry = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "reg.exe");
-    for (const hive of ["HKLM", "HKCU"]) {
-      const status = await runProcess(registry, ["query", `${hive}\\SOFTWARE\\Policies\\ClaudeCode`, "/v", "Settings"],
-        cwd, "", READINESS_TIMEOUT_MS, childEnvironment(), true, [0, 1]);
-      // Localized or inaccessible policy diagnostics are deliberately not
-      // interpreted as absence. Never log the registry's returned contents.
-      if (!/unable to find the specified registry key or value/i.test(status)) {
-        throw new LocalProviderError(503, "Claude registry policy is present or cannot be verified. A separate isolation review is required.");
+    const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32",
+      "WindowsPowerShell", "v1.0", "powershell.exe");
+    // OpenSubKey returns null only for absence; denied/failed inspection throws.
+    // Inspect value names, never policy contents or localized reg.exe messages.
+    const probe = `
+$ErrorActionPreference = 'Stop'
+try {
+  foreach ($name in @('LocalMachine', 'CurrentUser')) {
+    $hive = $null
+    $key = $null
+    try {
+      $hive = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+        [Microsoft.Win32.RegistryHive]$name, [Microsoft.Win32.RegistryView]::Default)
+      $key = $hive.OpenSubKey('SOFTWARE\\Policies\\ClaudeCode', $false)
+      if ($null -ne $key -and $key.GetValueNames() -contains 'Settings') {
+        [Console]::Out.Write('present')
+        exit 0
       }
+    } finally {
+      if ($null -ne $key) { $key.Dispose() }
+      if ($null -ne $hive) { $hive.Dispose() }
+    }
+  }
+  [Console]::Out.Write('absent')
+} catch {
+  exit 2
+}`;
+    let status: string;
+    try {
+      status = await runProcess(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", probe],
+        cwd, "", REGISTRY_TIMEOUT_MS);
+    } catch {
+      throw new LocalProviderError(503, "Claude registry policy cannot be verified. A separate isolation review is required.");
+    }
+    if (status !== "absent") {
+      throw new LocalProviderError(503, "Claude registry policy is present or cannot be verified. A separate isolation review is required.");
     }
   }
 }
@@ -437,8 +465,8 @@ async function prepare(provider: "claude" | "codex", cwd: string, diagnostic?: P
     let auth: Record<string, unknown>;
     try { auth = JSON.parse(status); } catch { throw new LocalProviderError(503, "Claude subscription authentication could not be verified."); }
     if (auth.loggedIn !== true || auth.authMethod !== "claude.ai" ||
-        !["pro", "max"].includes(String(auth.subscriptionType).toLowerCase())) {
-      throw new LocalProviderError(503, "Sign in to Claude Code with a consumer Pro or Max subscription. API-key and organizational gateway authentication are not supported.");
+        !["pro", "max", "team", "enterprise"].includes(String(auth.subscriptionType).toLowerCase())) {
+      throw new LocalProviderError(503, "Sign in to Claude Code through claude.ai with a Pro, Max, Team or Enterprise subscription. API-key and organizational gateway authentication are not supported.");
     }
   } else if (!/^Logged in using ChatGPT\s*$/i.test(status.trim())) {
     throw new LocalProviderError(503, "Sign in to Codex CLI using ChatGPT. API-key authentication is not supported.");
@@ -446,7 +474,117 @@ async function prepare(provider: "claude" | "codex", cwd: string, diagnostic?: P
   return command;
 }
 
-export async function localProviderStatus(id: "claude" | "codex", diagnostic?: ProviderDiagnostic): Promise<AiProviderStatus> {
+// This provider is a direct, server-configured Responses API client, not a CLI
+// override. It never loads subscription credentials, user config, files or tools.
+export function openAiCompatibleConfiguration(): { url: string; model: string; key?: string } {
+  if (process.env.SDS_LOCAL_AI !== "1" || process.env.SDS_AI_PROVIDER !== "openai-compatible") {
+    throw new LocalProviderError(403, "Restart with -Provider OpenAICompatible (SDS_AI_PROVIDER=openai-compatible) to explicitly enable this endpoint.");
+  }
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0" ||
+      process.env.NODE_USE_ENV_PROXY === "1" || process.execArgv?.includes("--use-env-proxy") ||
+      /(?:^|\s)--use-env-proxy(?:\s|$)/.test(process.env.NODE_OPTIONS ?? "")) {
+    throw new LocalProviderError(503, "OpenAI-compatible requests require verified TLS and direct endpoint routing. Disable insecure TLS and Node environment-proxy overrides.");
+  }
+  let base: URL;
+  try { base = new URL(process.env.SDS_AI_BASE_URL ?? ""); }
+  catch { throw new LocalProviderError(503, "Set SDS_AI_BASE_URL to the authorized Responses API base URL."); }
+  const loopback = ["127.0.0.1", "[::1]"].includes(base.hostname);
+  if ((base.protocol !== "https:" && !(base.protocol === "http:" && loopback)) ||
+      base.username || base.password || base.search || base.hash ||
+      !["", "/", "/v1", "/v1/"].includes(base.pathname) ||
+      /^(?:169\.254\.|0\.|metadata\.|metadata$)/i.test(base.hostname) ||
+      ["100.100.100.200", "192.0.0.192"].includes(base.hostname) ||
+      /^\[(?:fe[89ab]|ff|fd00:ec2:|::(?!1\]))/i.test(base.hostname)) {
+    throw new LocalProviderError(503, "SDS_AI_BASE_URL requires HTTPS (or literal loopback HTTP), a root or /v1 base path, and no credentials, query, fragment or metadata address.");
+  }
+  const model = process.env.SDS_AI_MODEL?.trim();
+  const key = process.env.SDS_AI_API_KEY;
+  if (!model || model.length > 200 || /[\x00-\x1f\x7f]/.test(model)) {
+    throw new LocalProviderError(503, "Set SDS_AI_MODEL to a valid model identifier (at most 200 characters).");
+  }
+  if (key !== undefined && (!key || key.length > 4096 || /[^\x21-\x7e]/.test(key))) {
+    throw new LocalProviderError(503, "SDS_AI_API_KEY must be a nonempty server-side bearer key without whitespace.");
+  }
+  base.pathname = `${base.pathname.replace(/\/$/, "")}/responses`;
+  return { url: base.toString(), model, key };
+}
+
+async function runOpenAiCompatible(system: string, prompt: string, schema: unknown): Promise<string> {
+  const { url, model, key } = openAiCompatibleConfiguration();
+  const body = JSON.stringify({
+    model, instructions: system, input: prompt, store: false, stream: false,
+    tools: [], tool_choice: "none", max_output_tokens: 16_000,
+    text: { format: { type: "json_schema", name: "sds_response", strict: true, schema } },
+  });
+  if (Buffer.byteLength(body) > 500_000) {
+    throw new LocalProviderError(413, "The structured AI request exceeds its request limit. Select a smaller scope.");
+  }
+  try {
+    const response = await fetch(url, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+      body,
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new LocalProviderError(502, `The configured Responses API returned HTTP ${response.status}. No fallback was attempted; provider error content was not exposed.`);
+    }
+    if (!response.body) throw new LocalProviderError(502, "The Responses API returned an empty response.");
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_OUTPUT_BYTES) {
+          await reader.cancel();
+          throw new LocalProviderError(502, "The local AI response exceeded its output limit.");
+        }
+        chunks.push(value);
+      }
+    } finally { reader.releaseLock(); }
+    const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (result.status !== "completed" || result.error || result.incomplete_details ||
+        !Array.isArray(result.output) || !result.output.length) {
+      throw new LocalProviderError(502, "The Responses API did not return a complete response.");
+    }
+    const texts: string[] = [];
+    for (const item of result.output) {
+      if (item?.type === "reasoning" && Array.isArray(item.summary) &&
+          item.summary.every((part: { type?: unknown; text?: unknown } | null) =>
+            part?.type === "summary_text" && typeof part.text === "string")) continue;
+      if (!item || item.type !== "message" || item.role !== "assistant" ||
+          item.status !== "completed" || !Array.isArray(item.content) || !item.content.length) {
+        throw new LocalProviderError(502, "The Responses API returned a tool or unsupported output. The response was discarded.");
+      }
+      for (const part of item.content) {
+        if (!part || part.type !== "output_text" || typeof part.text !== "string" || !part.text.trim()) {
+          throw new LocalProviderError(502, "The Responses API returned refused or unsupported content. The response was discarded.");
+        }
+        texts.push(part.text);
+      }
+    }
+    if (!texts.length) throw new LocalProviderError(502, "The Responses API returned no assistant text.");
+    return texts.join("");
+  } catch (error) {
+    if (error instanceof LocalProviderError) throw error;
+    throw new LocalProviderError(502, "The configured Responses API request failed or returned invalid JSON. Check endpoint availability and compatibility. No fallback was attempted; raw errors were not exposed.");
+  }
+}
+
+export async function localProviderStatus(id: Exclude<AiProviderId, "azure">, diagnostic?: ProviderDiagnostic): Promise<AiProviderStatus> {
+  if (id === "openai-compatible") {
+    try {
+      openAiCompatibleConfiguration();
+      return { id, label: "OpenAI-compatible / self-hosted", available: true,
+        message: "Explicit server-configured Responses API endpoint. No connectivity or inference probe was performed; endpoint authorization and data handling are your responsibility." };
+    } catch (error) {
+      return { id, label: "OpenAI-compatible / self-hosted", available: false,
+        message: error instanceof LocalProviderError ? error.message : "Endpoint configuration could not be validated." };
+    }
+  }
   const label = id === "claude" ? "Claude Code subscription" : "ChatGPT Codex CLI";
   if (active) return { id, label, available: false, message: "A local AI request is already running." };
   active = true;
@@ -467,6 +605,7 @@ export async function runLocalProvider(
   active = true;
   const deadline = Date.now() + REQUEST_TIMEOUT_MS;
   try {
+    if (provider === "openai-compatible") return await runOpenAiCompatible(system, prompt, schema);
     return await withWorkspace(async cwd => {
       diagnostic?.("request", `provider=${provider}; starting isolated readiness`);
       const command = await prepare(provider, cwd, diagnostic ? (stage, message) => {

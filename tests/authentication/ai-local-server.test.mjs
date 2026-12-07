@@ -51,7 +51,7 @@ test("local AI Vite configuration keeps Azure, Claude and Codex startup routes s
   const keys = ["npm_lifecycle_event", "SDS_LOCAL_AI", "SDS_LOCAL_AI_CLI_ONLY", "SDS_AI_PROVIDER"];
   const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   try {
-    for (const provider of ["azure", "claude", "codex"]) {
+    for (const provider of ["azure", "claude", "codex", "openai-compatible"]) {
       const cliOnly = provider !== "azure";
       process.env.npm_lifecycle_event = cliOnly ? "dev:ai:local" : "dev:ai";
       process.env.SDS_AI_PROVIDER = provider;
@@ -188,6 +188,34 @@ test("local AI Vite plugin leaves unrelated URLs to Vite", async () => {
   await server.middleware(request, response, () => { passedThrough = true; });
 
   assert.equal(passedThrough, true);
+});
+
+test("compatible endpoint bridge rejects indirect and cross-site traffic before loading or buffering", async () => {
+  const previous = process.env.SDS_AI_PROVIDER;
+  process.env.SDS_AI_PROVIDER = "openai-compatible";
+  try {
+    for (const [host, address, extra, status] of [
+      ["localhost:5173", "::1", { "sec-fetch-site": "same-origin" }, 200],
+      ["hostile.invalid", "::1", {}, 403],
+      ["localhost:5173", "192.0.2.1", {}, 403],
+      ["localhost:5173", "::1", { "x-forwarded-host": "localhost:5173" }, 403],
+      ["localhost:5173", "::1", { "sec-fetch-site": "cross-site" }, 403],
+    ]) {
+      let loaded = false;
+      const server = mockServer(async context => { loaded = true; context.res = { status: 200, body: {} }; });
+      localAiVitePlugin().configureServer(server);
+      const request = Readable.from([]);
+      request.url = "/api/design-assistant"; request.method = "GET";
+      request.headers = { host, ...extra }; request.socket = { remoteAddress: address };
+      const response = mockResponse();
+      await server.middleware(request, response, () => assert.fail());
+      assert.equal(response.statusCode, status);
+      assert.equal(loaded, status === 200);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.SDS_AI_PROVIDER;
+    else process.env.SDS_AI_PROVIDER = previous;
+  }
 });
 
 test("local AI content debugging writes a local log without echoing content", async () => {

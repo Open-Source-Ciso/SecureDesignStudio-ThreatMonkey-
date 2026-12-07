@@ -60,6 +60,15 @@ export function localAiVitePlugin({ cliOnly = true } = {}) {
         }
         if (pathname !== API_PATH) return next();
 
+        if (process.env.SDS_AI_PROVIDER === "openai-compatible" &&
+            (request.headers.host !== "localhost:5173" ||
+             !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.socket?.remoteAddress) ||
+             Object.keys(request.headers).some(name => /^(?:forwarded|x-forwarded-)/i.test(name)) ||
+             (request.headers["sec-fetch-site"] && request.headers["sec-fetch-site"] !== "same-origin"))) {
+          sendJson(response, 403, { error: "The configured endpoint requires direct same-origin loopback access to localhost:5173." });
+          return;
+        }
+
         try {
           let body;
           if (request.method === "POST") {

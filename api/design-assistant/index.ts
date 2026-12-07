@@ -355,7 +355,7 @@ const httpTrigger: AzureFunction = async function (
   if (local && process.env.SDS_AI_PROVIDER !== undefined) {
     const { isAiProviderId } = await import("../../shared/aiProviders");
     if (!isAiProviderId(process.env.SDS_AI_PROVIDER)) {
-      fail(context, 503, "SDS_AI_PROVIDER must be azure, claude, or codex. No fallback was attempted.");
+      fail(context, 503, "SDS_AI_PROVIDER must be azure, claude, codex, or openai-compatible. No fallback was attempted.");
       return;
     }
     defaultProvider = process.env.SDS_AI_PROVIDER;
@@ -372,6 +372,7 @@ const httpTrigger: AzureFunction = async function (
             ? "Azure deployment is configured; Entra authorization is checked when requested."
             : "Configure an Azure endpoint and MODEL_DEPLOYMENT_NAME." },
         await localProviderStatus("claude"), await localProviderStatus("codex"),
+        await localProviderStatus("openai-compatible"),
       ],
     };
     context.res = { status: 200, headers: RESPONSE_HEADERS, body: capabilities };
@@ -393,11 +394,11 @@ const httpTrigger: AzureFunction = async function (
     provider = request.provider;
   }
   if (localCliOnly && provider === "azure") {
-    fail(context, 403, "This local Vite bridge supports Claude and Codex only. Restart with -Provider Azure to use an Azure deployment.");
+    fail(context, 403, "This local Vite bridge supports Claude, Codex and explicitly enabled OpenAI-compatible endpoints only. Restart with -Provider Azure to use an Azure deployment.");
     return;
   }
   if (!local && provider !== "azure") {
-    fail(context, 403, "Subscription CLI providers are available only through the local launcher. Hosted requests use Azure.");
+    fail(context, 403, "Non-Azure providers are available only through the explicit local AI workflow. Hosted requests use Azure.");
     return;
   }
   if (provider === "azure" && (!configuredEndpoint || !MODEL_DEPLOYMENT_NAME)) {

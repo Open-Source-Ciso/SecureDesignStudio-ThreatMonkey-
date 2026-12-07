@@ -8,6 +8,9 @@ const settingsPath = path.join(root, "api", "local.settings.json");
 export function localAiSettings(env, existing = {}) {
   const previous = existing.Values ?? {};
   const provider = env.SDS_AI_PROVIDER?.trim().toLowerCase() || "azure";
+  if (provider === "openai-compatible") {
+    throw new Error("OpenAI-compatible endpoints use dev:ai:local with server environment configuration only. No local.settings.json was written.");
+  }
   if (!["azure", "claude", "codex"].includes(provider)) {
     throw new Error("SDS_AI_PROVIDER must be azure, claude, or codex. No fallback provider was selected.");
   }

@@ -131,6 +131,22 @@ $env:OPENAI_API_KEY = "PRIVATE_SYNTHETIC_SECRET"
   return { status: result.status, text: result.stdout + result.stderr };
 }
 
+test("AI launcher: compatible endpoint selection uses the Vite bridge without login or settings", { skip: process.platform !== "win32" }, () => {
+  const result = run("OpenAICompatible");
+  assert.equal(result.status, 0, result.text);
+  const started = JSON.parse(result.text.match(/MOCK_START:(.*)/)[1]);
+  assert.equal(started.provider, "openai-compatible");
+  assert.equal(started.command, "run dev:ai:local");
+  assert.equal(started.azureCalls, 0);
+  assert.equal(started.funcCalls, 0);
+  assert.deepEqual(started.installs, ["."]);
+  assert.doesNotMatch(result.text, /PRIVATE_SYNTHETIC_SECRET/);
+  const invalid = run("OpenAICompatible", { missing: true });
+  assert.equal(invalid.status, 1, invalid.text);
+  assert.match(invalid.text, /Responses API configuration check only/);
+  assert.doesNotMatch(invalid.text, /MOCK_START:|PRIVATE_SYNTHETIC_SECRET|openai-compatible\.exe/);
+});
+
 test("AI launcher: Claude and Codex start without Functions or API installation", { skip: process.platform !== "win32" }, () => {
   for (const provider of ["Azure", "Claude", "Codex", ""]) {
     const result = run(provider, { interactive: !provider });
@@ -190,7 +206,7 @@ test("AI launcher: diagnostic-only readiness exits before Core Tools, dependenci
   }
   const azure = run("Azure", { switches: "-DiagnoseProvider" });
   assert.equal(azure.status, 1);
-  assert.match(azure.text, /applies to Claude and Codex/);
+  assert.match(azure.text, /applies to Claude, Codex and OpenAICompatible/);
 });
 
 test("AI launcher: incomplete npm installs report shared discovery failure without running the wrapper", { skip: process.platform !== "win32" }, () => {

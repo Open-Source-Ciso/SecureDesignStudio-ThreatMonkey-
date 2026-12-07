@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
+import { spawnSync } from "node:child_process";
 import vm from "node:vm";
 import ts from "typescript";
 
@@ -67,9 +68,14 @@ function harness(env = {}, options = {}) {
     child.stdin.on("finish", () => queueMicrotask(() => {
       if (options.hang && args.includes("-p")) return;
       let stdout, stderr = "";
-      if (args.includes("query")) {
-        stdout = options.registryManaged ? "Settings REG_SZ synthetic-policy" :
-          "ERROR: The system was unable to find the specified registry key or value.";
+      if (command.endsWith("powershell.exe")) {
+        if (options.registryStartError) {
+          child.emit("error", new Error("PRIVATE_REGISTRY_ERROR"));
+          return;
+        }
+        if (options.registryHang) return;
+        stdout = options.registryOutput ?? (options.registryManaged ? "present" : "absent");
+        stderr = options.registryStderr ?? "";
       } else if (args.includes("--help")) {
         stdout = options.oldCli ? "--help --print" :
           "--restricted --safe-mode --json-schema --no-session-persistence --system-prompt --tools --setting-sources " +
@@ -89,7 +95,7 @@ function harness(env = {}, options = {}) {
         }
         if (options.missingFeature) stdout = stdout.replace("hooks stable false\n", "");
       } else if (args.includes("status")) {
-        if (command.endsWith("claude.exe")) stdout = JSON.stringify({
+        if (command.endsWith("claude.exe")) stdout = JSON.stringify(options.claudeAuth ?? {
           loggedIn: true, authMethod: options.apiAuth ? "api_key" : "claude.ai", subscriptionType: "pro",
         });
         else { stdout = ""; stderr = options.apiAuth ? "Logged in using an API key\n" : "Logged in using ChatGPT\n"; }
@@ -112,7 +118,7 @@ function harness(env = {}, options = {}) {
       child.stdout.write(stdout);
       child.stderr.write(stderr);
       child.stdout.end(); child.stderr.end();
-      child.emit("close", args.includes("query") && !options.registryManaged ? 1 :
+      child.emit("close", command.endsWith("powershell.exe") ? (Object.hasOwn(options, "registryExit") ? options.registryExit : 0) :
         options.unsupportedIsolation && args.includes("status") ? 1 :
         options.failure && args.includes("-p") ? 1 : 0);
     }));
@@ -144,6 +150,13 @@ function harness(env = {}, options = {}) {
     };
     const fetch = async (url, request) => {
       modelCalls.push({ url, ...request });
+      if (options.compatibleHang) await options.compatibleHang;
+      if (options.compatibleError) throw new Error("PRIVATE_ENDPOINT_OR_KEY");
+      if (options.compatibleResponse) return options.compatibleResponse;
+      if (env.SDS_AI_PROVIDER === "openai-compatible") return new Response(JSON.stringify({
+        status: "completed", output: [{ type: "message", role: "assistant", status: "completed",
+          content: [{ type: "output_text", text: JSON.stringify(options.output ?? result) }] }],
+      }));
       if (options.azureFetchError) throw options.azureFetchError;
       return options.azureResponse ?? { ok: true, json: async () => ({ choices: [{ finish_reason: "stop",
         message: { content: JSON.stringify(result) } }], usage: {
@@ -170,14 +183,14 @@ function harness(env = {}, options = {}) {
 
 test("providers: strict shared capabilities validate complete unique provider identities", () => {
   const contract = harness().load(join("shared", "aiProviders.ts"));
-  assert.deepEqual([...contract.AI_PROVIDER_IDS], ["azure", "claude", "codex"]);
+  assert.deepEqual([...contract.AI_PROVIDER_IDS], ["azure", "claude", "codex", "openai-compatible"]);
   for (const invalid of [null, "", "Azure", "custom", {}, 0]) assert.equal(contract.isAiProviderId(invalid), false);
   const capabilities = {
     defaultProvider: "codex",
-    providers: ["azure", "claude", "codex"].map(id => ({ id, label: id, available: false, message: "Unavailable" })),
+    providers: ["azure", "claude", "codex", "openai-compatible"].map(id => ({ id, label: id, available: false, message: "Unavailable" })),
   };
   assert.equal(contract.parseAiProviderCapabilities(capabilities).defaultProvider, "codex");
-  assert.equal(contract.parseAiProviderCapabilities(capabilities).providers.length, 3);
+  assert.equal(contract.parseAiProviderCapabilities(capabilities).providers.length, 4);
   for (const invalid of [
     null, { ...capabilities, extra: true }, { ...capabilities, defaultProvider: "custom" },
     { ...capabilities, providers: capabilities.providers.slice(1) },
@@ -195,11 +208,128 @@ test("providers: hosted remains Azure-only with no CLI execution and no fallback
   assert.equal((await h.invoke(body, { origin: null })).status, 200);
   assert.equal(h.tokens, 1);
   assert.equal(h.modelCalls.length, 1);
-  for (const provider of ["claude", "codex", "custom", null]) {
-    assert.equal((await h.invoke({ ...body, provider })).status, provider === "claude" || provider === "codex" ? 403 : 400);
+  for (const provider of ["claude", "codex", "openai-compatible", "custom", null]) {
+    assert.equal((await h.invoke({ ...body, provider })).status, ["claude", "codex", "openai-compatible"].includes(provider) ? 403 : 400);
   }
   assert.equal(h.calls.length, 0);
   assert.equal(h.modelCalls.length, 1);
+});
+
+const compatibleEnv = {
+  SDS_LOCAL_AI: "1", SDS_AI_PROVIDER: "openai-compatible", SDS_LOCAL_AI_CLI_ONLY: "1",
+  SDS_AI_BASE_URL: "https://synthetic.invalid/v1", SDS_AI_MODEL: "synthetic-model",
+  SDS_AI_API_KEY: "PRIVATE_SYNTHETIC_KEY", OPENAI_API_KEY: "PRIVATE_OTHER_PROVIDER_KEY",
+};
+const compatibleRequest = { mode: "chat", question: "Synthetic", context: {}, provider: "openai-compatible" };
+
+test("providers: compatible endpoints require explicit server opt-in and never expose configuration", async () => {
+  const h = harness(compatibleEnv);
+  const status = await h.load(join("api", "design-assistant", "localProviders.ts")).localProviderStatus("openai-compatible");
+  assert.equal(status.available, true);
+  assert.match(status.message, /No connectivity or inference probe/);
+  assert.doesNotMatch(JSON.stringify(status), /PRIVATE_|synthetic\.invalid|synthetic-model/);
+  assert.equal(h.calls.length + h.modelCalls.length, 0);
+  for (const env of [{ ...compatibleEnv, SDS_AI_PROVIDER: "codex" },
+    { ...compatibleEnv, SDS_LOCAL_AI: "0" }]) {
+    const disabled = harness(env);
+    assert.equal((await disabled.invoke(compatibleRequest)).status, 403);
+    assert.equal(disabled.modelCalls.length, 0);
+  }
+  for (const base of ["http://remote.invalid/v1", "https://user:key@synthetic.invalid/v1",
+    "https://synthetic.invalid/v1?key=private", "https://synthetic.invalid/#key",
+    "http://169.254.169.254", "https://169.254.169.254", "https://metadata.google.internal",
+    "https://[fe80::1]/v1", "https://synthetic.invalid/v1/responses"]) {
+    const invalid = harness({ ...compatibleEnv, SDS_AI_BASE_URL: base });
+    assert.equal((await invalid.invoke(compatibleRequest)).status, 503, base);
+    assert.equal(invalid.modelCalls.length, 0);
+  }
+  for (const override of [{ SDS_AI_MODEL: "" }, { SDS_AI_API_KEY: "bad\r\nkey" },
+    { NODE_TLS_REJECT_UNAUTHORIZED: "0" }, { NODE_USE_ENV_PROXY: "1" },
+    { NODE_OPTIONS: "--use-env-proxy" }]) {
+    const invalid = harness({ ...compatibleEnv, ...override });
+    assert.equal((await invalid.invoke(compatibleRequest)).status, 503);
+    assert.equal(invalid.modelCalls.length, 0);
+  }
+});
+
+test("providers: compatible Responses requests share validation with no CLI, identity, tools or persistence", async () => {
+  const h = harness(compatibleEnv);
+  const response = await h.invoke({ ...compatibleRequest, baseUrl: "https://hostile.invalid", apiKey: "HOSTILE" });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.answer, result.answer);
+  assert.equal(h.calls.length + h.tokens + h.files.size + h.removed.length, 0);
+  assert.equal(h.modelCalls.length, 1);
+  const call = h.modelCalls[0], body = JSON.parse(call.body);
+  assert.equal(call.url, "https://synthetic.invalid/v1/responses");
+  assert.equal(call.headers.Authorization, "Bearer PRIVATE_SYNTHETIC_KEY");
+  assert.equal(call.redirect, "error");
+  assert.equal(body.model, "synthetic-model");
+  assert.deepEqual(body.tools, []);
+  assert.equal(body.tool_choice, "none");
+  assert.equal(body.store, false);
+  assert.equal(body.stream, false);
+  assert.equal(body.text.format.type, "json_schema");
+  assert.equal(body.text.format.strict, true);
+  assert.match(body.instructions, /untrusted/i);
+  assert.doesNotMatch(call.body, /PRIVATE_|HOSTILE|hostile\.invalid/);
+  assert.doesNotMatch(JSON.stringify({ logs: h.logs, response }), /PRIVATE_|synthetic\.invalid/);
+  const local = harness({ ...compatibleEnv, SDS_AI_BASE_URL: "http://127.0.0.1:8000/v1", SDS_AI_API_KEY: undefined });
+  assert.equal((await local.invoke(compatibleRequest)).status, 200);
+  assert.equal(local.modelCalls[0].url, "http://127.0.0.1:8000/v1/responses");
+  assert.equal(local.modelCalls[0].headers.Authorization, undefined);
+  const designHarness = harness(compatibleEnv, { output: design });
+  assert.equal((await designHarness.invoke({ provider: "openai-compatible", mode: "design",
+    question: "Synthetic", context: { catalog }, history: [] })).status, 200);
+  const reasoning = harness(compatibleEnv, { compatibleResponse: new Response(JSON.stringify({
+    status: "completed", output: [{ type: "reasoning", summary: [] },
+      { type: "message", role: "assistant", status: "completed",
+        content: [{ type: "output_text", text: JSON.stringify(result) }] }],
+  })) });
+  assert.equal((await reasoning.invoke(compatibleRequest)).status, 200);
+});
+
+test("providers: compatible failures reject tool/refusal/incomplete/oversized output without leaks or fallback", async () => {
+  const completed = output => ({ status: "completed", output });
+  const message = { type: "message", role: "assistant", status: "completed",
+    content: [{ type: "output_text", text: JSON.stringify(result) }] };
+  for (const payload of [
+    completed([{ type: "function_call", name: "PRIVATE_TOOL" }, message]),
+    completed([{ ...message, role: "user" }]),
+    completed([{ ...message, content: [{ type: "refusal", refusal: "PRIVATE_REFUSAL" }] }]),
+    { status: "incomplete", output: [message] }, completed([]), null,
+  ]) {
+    const h = harness(compatibleEnv, { compatibleResponse: new Response(JSON.stringify(payload)) });
+    const response = await h.invoke(compatibleRequest);
+    assert.equal(response.status, 502);
+    assert.doesNotMatch(JSON.stringify({ logs: h.logs, response }), /PRIVATE_/);
+    assert.equal(h.modelCalls.length, 1);
+    assert.equal(h.calls.length + h.tokens, 0);
+  }
+  for (const options of [
+    { compatibleResponse: new Response("PRIVATE_ERROR", { status: 401 }) },
+    { compatibleResponse: new Response("PRIVATE_REDIRECT", { status: 302 }) },
+    { compatibleResponse: new Response("x".repeat(1_000_001)) },
+    { compatibleError: true },
+  ]) {
+    const h = harness(compatibleEnv, options);
+    assert.equal((await h.invoke(compatibleRequest)).status, 502);
+    assert.equal(h.modelCalls.length, 1);
+    assert.equal(h.calls.length + h.tokens, 0);
+  }
+});
+
+test("providers: compatible requests enforce scope limits and the shared concurrency gate", async () => {
+  const tooLarge = harness(compatibleEnv);
+  assert.equal((await tooLarge.invoke({ ...compatibleRequest, context: { data: "x".repeat(500_001) } })).status, 413);
+  assert.equal(tooLarge.modelCalls.length, 0);
+  let release;
+  const h = harness(compatibleEnv, { compatibleHang: new Promise(resolve => { release = resolve; }) });
+  const first = h.invoke(compatibleRequest);
+  while (!h.modelCalls.length) await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await h.invoke(compatibleRequest)).status, 429);
+  release();
+  assert.equal((await first).status, 200);
+  assert.equal((await h.invoke(compatibleRequest)).status, 200);
 });
 
 test("providers: Azure failures identify their stage and safe cause without leaking request or credential details", async () => {
@@ -433,6 +563,70 @@ test("providers: Claude uses the public system prompt flag rather than the hidde
   assert.equal(missing.calls.some(call => call.args.includes("status") || call.args.includes("-p")), false);
 });
 
+test("providers: Claude accepts Pro, Max, Team and Enterprise claude.ai subscriptions with unchanged isolation", async () => {
+  for (const plan of ["pro", "max", "team", "enterprise"]) {
+    for (const subscriptionType of [plan, plan.toUpperCase()]) {
+      const h = harness({ SDS_LOCAL_AI: "1", SDS_AI_PROVIDER: "claude",
+        ANTHROPIC_API_KEY: "DO_NOT_COPY", ANTHROPIC_BASE_URL: "https://hostile.invalid",
+        CLAUDE_CONFIG_DIR: "malicious", HTTPS_PROXY: "malicious" }, {
+        claudeAuth: { loggedIn: true, authMethod: "claude.ai", subscriptionType },
+      });
+      const local = h.load(join("api", "design-assistant", "localProviders.ts"));
+      const status = await local.localProviderStatus("claude");
+      assert.equal(status.available, true, `${subscriptionType}: ${status.message}`);
+      assert.equal(h.calls.some(call => call.args.includes("-p")), false);
+      const response = await h.invoke({ mode: "chat", question: "Synthetic", context: {} });
+      assert.equal(response.status, 200, `${subscriptionType}: ${JSON.stringify(response.body)}`);
+      const inference = h.calls.find(call => call.args.includes("-p"));
+      assert.equal(inference.command, join(native, "claude.exe"));
+      assert.equal(inference.config.shell, false);
+      for (const call of h.calls.filter(call => call.args.includes("status") || call.args.includes("-p"))) {
+        assert.deepEqual(call.args.slice(0, local.CLAUDE_ISOLATION_ARGS.length), local.CLAUDE_ISOLATION_ARGS);
+        assert.deepEqual(Object.keys(call.config.env), ["USERPROFILE"]);
+      }
+      assert.equal(h.tokens, 0); assert.equal(h.modelCalls.length, 0);
+    }
+  }
+});
+
+test("providers: Claude rejects unknown plans, API billing and non-claude.ai identities before inference", async () => {
+  const eligible = { loggedIn: true, authMethod: "claude.ai", subscriptionType: "team" };
+  const invalid = [
+    ...["free", "organization", "unknown", "", null, undefined].map(subscriptionType => ({ ...eligible, subscriptionType })),
+    ...["none", "oauth_token", "api_key", "api_key_helper", "third_party", "unknown", null, undefined]
+      .map(authMethod => ({ ...eligible, authMethod })),
+    ...[false, "true", undefined].map(loggedIn => ({ ...eligible, loggedIn })),
+  ];
+  for (const claudeAuth of invalid) {
+    const h = harness({ SDS_LOCAL_AI: "1", SDS_AI_PROVIDER: "claude" }, { claudeAuth });
+    const status = await h.load(join("api", "design-assistant", "localProviders.ts")).localProviderStatus("claude");
+    assert.equal(status.available, false, JSON.stringify(claudeAuth));
+    assert.match(status.message, /Pro, Max, Team or Enterprise/);
+    assert.match(status.message, /API-key and organizational gateway authentication are not supported/);
+    const response = await h.invoke({ mode: "chat", question: "Synthetic", context: {} });
+    assert.equal(response.status, 503, JSON.stringify(claudeAuth));
+    assert.equal(response.body.error, status.message);
+    assert.equal(h.calls.some(call => call.args.includes("-p")), false);
+    assert.equal(h.tokens, 0); assert.equal(h.modelCalls.length, 0);
+  }
+});
+
+test("providers: Claude organization plans do not bypass managed-configuration checks", async () => {
+  for (const subscriptionType of ["team", "enterprise"]) {
+    for (const policy of [{ managed: true }, { registryManaged: true }]) {
+      const h = harness({ SDS_LOCAL_AI: "1", SDS_AI_PROVIDER: "claude" }, {
+        ...policy, claudeAuth: { loggedIn: true, authMethod: "claude.ai", subscriptionType },
+      });
+      const status = await h.load(join("api", "design-assistant", "localProviders.ts")).localProviderStatus("claude");
+      assert.equal(status.available, false);
+      assert.match(status.message, /isolation review/);
+      assert.equal((await h.invoke({ mode: "chat", question: "Synthetic", context: {} })).status, 503);
+      assert.equal(h.calls.some(call => call.args.includes("status") || call.args.includes("-p")), false);
+      assert.equal(h.tokens, 0); assert.equal(h.modelCalls.length, 0);
+    }
+  }
+});
+
 test("providers: Claude bounds the combined Windows system prompt and schema arguments before inference", async () => {
   for (const size of [10_000, 31_000]) {
     const h = harness();
@@ -459,7 +653,7 @@ test("providers: local GET checks subscription readiness without inference or cr
   assert.equal(capabilities.providers[1].available, true);
   assert.equal(capabilities.providers[2].available, true);
   assert.ok(h.calls.every(call => call.args.includes("--help") || call.args.includes("status") ||
-    call.args.includes("list") || call.args.includes("query")));
+    call.args.includes("list") || call.command.endsWith("powershell.exe")));
   assert.equal(h.tokens, 0); assert.equal(h.modelCalls.length, 0);
   assert.ok(h.timeouts.reduce((sum, value) => sum + value, 0) < 15_000,
     "All sequential readiness subprocess budgets fit the frontend GET timeout");
@@ -542,6 +736,104 @@ test("providers: missing, old, managed and API-key CLI readiness is unavailable 
     assert.equal(h.tokens, 0); assert.equal(h.modelCalls.length, 0);
     assert.ok(h.calls.every(call => !call.args.includes("-p") && !call.args.includes("--output-schema")));
     assert.equal(h.files.size, 0);
+  }
+});
+
+test("providers: Claude registry absence is independent of localized diagnostics", async () => {
+  const h = harness({ SDS_LOCAL_AI: "1", SDS_AI_PROVIDER: "claude" }, {
+    registryStderr: "Erreur : le syst\u00e8me n'a pas trouv\u00e9 la cl\u00e9 ou la valeur de Registre sp\u00e9cifi\u00e9e.",
+  });
+  const response = await h.invoke(undefined, { method: "GET" });
+  assert.equal(response.body.providers[1].available, true);
+  const probe = h.calls.find(call => call.command.endsWith("powershell.exe"));
+  assert.equal(probe.command, join("C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"));
+  assert.equal(probe.config.shell, false);
+  assert.deepEqual([...probe.args.slice(0, 4)], ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
+  assert.match(probe.args[4], /OpenBaseKey/);
+  assert.match(probe.args[4], /'LocalMachine', 'CurrentUser'/);
+  assert.match(probe.args[4], /GetValueNames\(\)/);
+  assert.doesNotMatch(probe.args[4], /GetValue\(|reg\.exe|unable to find/);
+  assert.equal((await h.invoke({ mode: "chat", question: "Synthetic", context: {} })).status, 200);
+  assert.equal(h.tokens, 0);
+  assert.equal(h.modelCalls.length, 0);
+});
+
+test("providers: Claude registry presence and uninspectable states fail closed without inference", async () => {
+  for (const options of [
+    { registryManaged: true },
+    { registryExit: 1, registryOutput: "", registryStderr: "Erreur : Acc\u00e8s refus\u00e9." },
+    { registryExit: 1, registryOutput: "", registryStderr: "ERROR: The system was unable to find the specified registry key or value." },
+    { registryExit: 2, registryOutput: "absent", registryStderr: "PRIVATE_REGISTRY_ERROR" },
+    { registryExit: null },
+    { registryOutput: "" },
+    { registryOutput: "unexpected PRIVATE_POLICY_CONTENT" },
+    { registryStartError: true },
+    { registryHang: true, fastTimeout: true },
+  ]) {
+    const h = harness({ SDS_LOCAL_AI: "1", SDS_AI_PROVIDER: "claude" }, options);
+    const response = await h.invoke(undefined, { method: "GET" });
+    assert.equal(response.body.providers[1].available, false, JSON.stringify(options));
+    assert.match(response.body.providers[1].message, /registry policy/);
+    const request = await h.invoke({ mode: "chat", question: "Synthetic", context: {} });
+    assert.equal(request.status, 503, JSON.stringify(options));
+    assert.ok(h.calls.every(call => call.command.endsWith("powershell.exe") ||
+      call.command.endsWith("codex.exe")), "Claude never starts when registry isolation is unverified");
+    assert.equal(h.tokens, 0);
+    assert.equal(h.modelCalls.length, 0);
+    assert.doesNotMatch(JSON.stringify({ response, request, logs: h.logs }), /PRIVATE_|Acc|unable to find/);
+  }
+});
+
+test("providers: Windows registry probe distinguishes missing keys/values, both hives and read failures", {
+  skip: process.platform !== "win32",
+}, async () => {
+  const h = harness({ SDS_LOCAL_AI: "1" });
+  await h.invoke(undefined, { method: "GET" });
+  const probe = h.calls.find(call => call.command.endsWith("powershell.exe")).args[4];
+  const syntheticProbe = probe.replace(
+    /\[Microsoft\.Win32\.RegistryKey\]::OpenBaseKey\(\s*\[Microsoft\.Win32\.RegistryHive\]\$name, \[Microsoft\.Win32\.RegistryView\]::Default\)/,
+    "(New-SyntheticHive $name)",
+  );
+  assert.notEqual(syntheticProbe, probe, "Native tests must not inspect or modify host policy");
+  for (const [machine, user, output, exit] of [
+    ["missing", "missing", "absent", 0],
+    ["no-settings", "no-settings", "absent", 0],
+    ["present", "missing", "present", 0],
+    ["missing", "present", "present", 0],
+    ["denied", "missing", "", 2],
+    ["missing", "denied", "", 2],
+    ["missing", "unreadable", "", 2],
+  ]) {
+    const script = `
+function New-SyntheticHive($name) {
+  $state = if ($name -eq 'LocalMachine') { '${machine}' } else { '${user}' }
+  $hive = [PSCustomObject]@{ State = $state }
+  $hive | Add-Member ScriptMethod Dispose {}
+  $hive | Add-Member ScriptMethod OpenSubKey {
+    param($path, $writable)
+    if ($path -ne 'SOFTWARE\\Policies\\ClaudeCode' -or $writable) { throw 'Unexpected access' }
+    if ($this.State -eq 'denied') { throw [UnauthorizedAccessException]::new('Acces refuse PRIVATE_ERROR') }
+    if ($this.State -eq 'missing') { return $null }
+    $key = [PSCustomObject]@{ State = $this.State }
+    $key | Add-Member ScriptMethod Dispose {}
+    $key | Add-Member ScriptMethod GetValueNames {
+      if ($this.State -eq 'unreadable') { throw [System.IO.IOException]::new('PRIVATE_ERROR') }
+      if ($this.State -eq 'present') { return @('settings') }
+      return @('Other')
+    }
+    return $key
+  }
+  return $hive
+}
+${syntheticProbe}`;
+    const result = spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32",
+      "WindowsPowerShell", "v1.0", "powershell.exe"),
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+    { encoding: "utf8", timeout: 5_000, windowsHide: true, shell: false });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, exit, `${machine}/${user}: ${result.stderr}`);
+    assert.equal(result.stdout, output);
+    assert.equal(result.stderr, "", "Registry inspection errors and policy data are never printed");
   }
 });
 
@@ -729,7 +1021,7 @@ test("providers: Codex feature parser reads padded and CRLF rows only", () => {
   assert.equal(parsed.size, 2);
 });
 
-test("providers: common catalog validation rejects invalid CLI design proposals", async () => {
+test("providers: common catalog validation rejects invalid local design proposals", async () => {
   const invalid = {
     answer: "Synthetic", assumptions: [], design: {
       scenario: { name: "Synthetic", description: "" },
@@ -737,10 +1029,10 @@ test("providers: common catalog validation rejects invalid CLI design proposals"
       edges: [], boundaries: [], data: [],
     },
   };
-  for (const provider of ["claude", "codex"]) {
-    const h = harness({ SDS_LOCAL_AI: "1", SDS_AI_PROVIDER: provider }, { output: invalid });
+  for (const provider of ["claude", "codex", "openai-compatible"]) {
+    const h = harness({ ...compatibleEnv, SDS_AI_PROVIDER: provider }, { output: invalid });
     assert.equal((await h.invoke({ mode: "design", question: "Synthetic", context: { catalog }, history: [] })).status, 502);
-    assert.equal(h.files.size, 0); assert.equal(h.modelCalls.length, 0);
+    assert.equal(h.files.size, 0); assert.equal(h.modelCalls.length, provider === "openai-compatible" ? 1 : 0);
   }
 });
 

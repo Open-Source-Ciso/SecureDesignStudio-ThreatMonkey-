@@ -47,6 +47,21 @@ package, `test:authentication` is an alias for it. Companion integrations have
 their own test command and are not required to run shared runtime tests.
 There is no generic `npm test` or lint script.
 
+Public source releases use registry-neutral root/API lockfiles: exact versions
+and integrity remain pinned, but registry `resolved` locators are omitted.
+Before installing or releasing a public checkout, run
+`node scripts/check-public-package-sources.mjs` (no installed dependencies
+required). It rejects hardcoded locators and drift in package-level runtime
+attribution.
+
+When updating public dependency locks, use npm's
+[`--omit-lockfile-registry-resolved`](https://docs.npmjs.com/cli/v11/using-npm/config#omit-lockfile-registry-resolved)
+option and rerun the guard. Keep your approved configured registry; do not
+rewrite its host or bypass corporate package policy. npm resolves the pinned
+packages through that registry and verifies their integrity. Runtime notices
+use canonical upstream package identities for attribution, not download
+authorization; pinned license-source URLs and license text remain unchanged.
+
 The `ws` override pins the frontend's transitive WebSocket dependency to
 8.23.1, and Vite is pinned to 8.3.7 for their security fixes. The lockfile
 also resolves a patched `shell-quote` (dev-only, through `concurrently`),

@@ -3,9 +3,9 @@
     Starts SecureDesignStudio with the optional AI Design Assistant enabled.
 
 .DESCRIPTION
-    Same app as Start-SecureDesignStudio.ps1. Claude and Codex use a local Vite
-    bridge; Azure uses the local Azure Functions host. Choose once here, switch
-    in SDS.
+    Same app as Start-SecureDesignStudio.ps1. Claude, Codex and explicitly chosen
+    OpenAI-compatible endpoints use a local Vite bridge; Azure uses the local
+    Azure Functions host. Choose once here, switch in SDS.
 
     This is bring-your-own-AI: no AI account ships with the app. Azure needs
     your authorized endpoint/deployment and Entra identity. Claude/Codex need
@@ -14,7 +14,7 @@
     See docs/bring-your-own-ai.md for provider setup and data handling.
 
 .PARAMETER Provider
-    Initial AI provider: Azure, Claude or Codex. Omit for an interactive menu.
+    Initial AI provider: Azure, Claude, Codex or OpenAICompatible. Omit for a menu.
     Non-interactive callers must specify the provider.
 
 .PARAMETER SkipAuthCheck
@@ -26,7 +26,7 @@
     missing data-plane role, a rotated client IP, or a wrong deployment name.
 
 .PARAMETER DiagnoseProvider
-    Check Claude/Codex readiness and show executable-discovery diagnostics only.
+    Check Claude/Codex readiness, or OpenAI-compatible server configuration only.
     Does not install dependencies, start servers, or run inference.
 
 .PARAMETER DebugAI
@@ -49,7 +49,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet("Azure", "Claude", "Codex")]
+    [ValidateSet("Azure", "Claude", "Codex", "OpenAICompatible")]
     [string]$Provider,
     [switch]$SkipAuthCheck,
     [switch]$VerifyEndpoint,
@@ -68,7 +68,7 @@ $byoAiDoc = "docs\bring-your-own-ai.md"
 
 Write-Host ""
 Write-Host "SecureDesignStudio - with AI Design Assistant" -ForegroundColor Cyan
-Write-Host "Use your Azure deployment, Claude subscription, or ChatGPT subscription." -ForegroundColor DarkGray
+Write-Host "Use your Azure deployment, Claude/ChatGPT subscription, or explicitly configured Responses API endpoint." -ForegroundColor DarkGray
 Write-Host "Prompts and included model context are sent to the provider you choose." -ForegroundColor DarkGray
 Write-Host "See $byoAiDoc. Ordinary startup checks do not run inference." -ForegroundColor DarkGray
 Write-Host ""
@@ -89,21 +89,22 @@ if (-not (Test-Path -LiteralPath "package.json")) {
 
 if (-not $Provider) {
     if (-not (Test-LauncherInteractive)) {
-        Write-SetupError @("Specify -Provider Azure, -Provider Claude, or -Provider Codex for non-interactive startup.")
+        Write-SetupError @("Specify -Provider Azure, Claude, Codex, or OpenAICompatible for non-interactive startup.")
         exit 1
     }
     Write-Host "Choose your initial AI provider:"
     Write-Host "  1. Azure OpenAI / Foundry"
     Write-Host "  2. Claude Code - your Claude subscription"
     Write-Host "  3. Codex - your ChatGPT subscription"
+    Write-Host "  4. OpenAI-compatible / self-hosted - server environment configuration"
     do {
-        $choice = Read-Host "Enter 1, 2 or 3"
-        $Provider = switch ($choice) { "1" { "Azure" } "2" { "Claude" } "3" { "Codex" } }
-        if (-not $Provider) { Write-Host "Choose 1, 2 or 3." -ForegroundColor Yellow }
+        $choice = Read-Host "Enter 1, 2, 3 or 4"
+        $Provider = switch ($choice) { "1" { "Azure" } "2" { "Claude" } "3" { "Codex" } "4" { "OpenAICompatible" } }
+        if (-not $Provider) { Write-Host "Choose 1, 2, 3 or 4." -ForegroundColor Yellow }
     } until ($Provider)
 }
 if ($SkipAuthCheck -and $Provider -ne "Azure") {
-    Write-SetupError @("-SkipAuthCheck applies only to Azure. Subscription sign-in must be verified for Claude and Codex.")
+    Write-SetupError @("-SkipAuthCheck applies only to Azure. Other providers require their own startup validation.")
     exit 1
 }
 if ($VerifyEndpoint -and $Provider -ne "Azure") {
@@ -111,10 +112,10 @@ if ($VerifyEndpoint -and $Provider -ne "Azure") {
     exit 1
 }
 if ($DiagnoseProvider -and $Provider -eq "Azure") {
-    Write-SetupError @("-DiagnoseProvider applies to Claude and Codex. Use -VerifyEndpoint for Azure.")
+    Write-SetupError @("-DiagnoseProvider applies to Claude, Codex and OpenAICompatible. Use -VerifyEndpoint for Azure.")
     exit 1
 }
-$env:SDS_AI_PROVIDER = $Provider.ToLowerInvariant()
+$env:SDS_AI_PROVIDER = if ($Provider -eq "OpenAICompatible") { "openai-compatible" } else { $Provider.ToLowerInvariant() }
 $env:SDS_LOCAL_AI = "1"
 $env:SDS_AI_DEBUG = if ($DebugAI -or $DebugAIContent) { "1" } else { "0" }
 $env:SDS_AI_DEBUG_CONTENT = if ($DebugAIContent) { "1" } else { "0" }
@@ -129,7 +130,7 @@ if ($nodeVersion) {
 }
 
 if ($Provider -ne "Azure") {
-    $cliName = $Provider.ToLowerInvariant()
+    $cliName = $env:SDS_AI_PROVIDER
     $previous = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
@@ -146,8 +147,10 @@ if ($Provider -ne "Azure") {
     if (-not $ready) {
         $instructions = if ($Provider -eq "Claude") {
             "Use the official native Claude Code CLI from https://code.claude.com/docs/en/setup, then run 'claude auth login' and choose your Claude subscription."
-        } else {
+        } elseif ($Provider -eq "Codex") {
             "Use the official native Codex CLI from https://developers.openai.com/codex/cli, then run 'codex login' and sign in with ChatGPT."
+        } else {
+            "Set SDS_AI_BASE_URL and SDS_AI_MODEL, and optionally SDS_AI_API_KEY in the server environment. Only Responses API endpoints are supported."
         }
         $message = if ($validReadiness) { $readiness.message } else {
             "The readiness helper did not return a valid response (exit $exitCode). Check Node.js type-stripping support and that scripts\ai-provider-preflight.mjs exists."
@@ -155,7 +158,7 @@ if ($Provider -ne "Azure") {
         Write-SetupError @(
             "$Provider is unavailable: $message",
             $instructions,
-            "A completed login does not establish executable discovery or isolation support.",
+            "Provider configuration and isolation must pass startup validation.",
             "No provider fallback was attempted. No credentials were printed."
         )
         exit 1
@@ -173,7 +176,7 @@ if ($Provider -ne "Azure") {
 
     Write-Host ""
     Write-SetupStep "Starting SecureDesignStudio at http://localhost:5173/ with the local $Provider bridge."
-    Write-Host "No Azure Functions host or API package is needed for Claude/Codex." -ForegroundColor DarkGray
+    Write-Host "No Azure Functions host or API package is needed for this bridge." -ForegroundColor DarkGray
     Write-Host "Select a scenario, then choose Review > Design Assistant." -ForegroundColor DarkGray
     Write-Host "Both AI surfaces share the provider selector. Press Ctrl+C to stop." -ForegroundColor DarkGray
     Write-Host ""

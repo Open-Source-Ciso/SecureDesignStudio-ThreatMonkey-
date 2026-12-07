@@ -40,7 +40,7 @@ function Write-SetupStep {
 
 function Write-LocalProviderDiagnostics {
     param(
-        [ValidateSet("claude", "codex")][string]$Provider,
+        [ValidateSet("claude", "codex", "openai-compatible")][string]$Provider,
         [int]$PreflightExitCode,
         [bool]$ParsedReadiness,
         [object[]]$Diagnostics
@@ -48,6 +48,12 @@ function Write-LocalProviderDiagnostics {
     Write-Host ""
     Write-Host "Local provider diagnostics (no inference or credential output):" -ForegroundColor Cyan
     Write-Host "  Preflight exit code: $PreflightExitCode; valid readiness response: $ParsedReadiness"
+    if ($Provider -eq "openai-compatible") {
+        Write-Host "  Responses API configuration check only. No CLI, login, network or inference probe."
+        Write-Host "  Inspect SDS_AI_BASE_URL, SDS_AI_MODEL and optional SDS_AI_API_KEY securely in the server environment."
+        Write-Host "  Configuration values and credentials are not printed."
+        return
+    }
     Write-Host "  PowerShell: $($PSVersionTable.PSVersion); OS architecture: $env:PROCESSOR_ARCHITECTURE"
     Write-Host "  Native executable required: $Provider.exe outside the SDS repository"
 

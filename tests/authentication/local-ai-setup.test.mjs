@@ -35,6 +35,9 @@ test("local AI setup: Azure remains the npm default and saved deployment survive
 });
 
 test("local AI setup: invalid provider and unsafe endpoints fail without provider substitution", () => {
+  assert.throws(() => localAiSettings({ SDS_AI_PROVIDER: "openai-compatible",
+    SDS_AI_BASE_URL: "https://synthetic.invalid/v1", SDS_AI_API_KEY: "synthetic-secret" }),
+  /dev:ai:local.*No local.settings.json was written/);
   assert.throws(() => localAiSettings({ SDS_AI_PROVIDER: "unknown" }), /No fallback/);
   assert.throws(() => localAiSettings({}), /Set AZURE_OPENAI_ENDPOINT/);
   for (const endpoint of ["http://example.invalid", "https://user:password@example.invalid", "https://example.invalid?key=secret", "https://example.invalid#secret"]) {

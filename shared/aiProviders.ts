@@ -1,4 +1,4 @@
-export const AI_PROVIDER_IDS = ["azure", "claude", "codex"] as const;
+export const AI_PROVIDER_IDS = ["azure", "claude", "codex", "openai-compatible"] as const;
 export type AiProviderId = typeof AI_PROVIDER_IDS[number];
 
 export interface AiProviderStatus {

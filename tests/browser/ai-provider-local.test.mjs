@@ -18,6 +18,8 @@ const capabilities = {
     { id: "azure", label: "Azure OpenAI / Foundry", available: false, message: "Configure an Azure deployment." },
     { id: "claude", label: "Claude Code", available: true, message: "Synthetic Claude subscription ready." },
     { id: "codex", label: "Codex", available: true, message: "Synthetic ChatGPT subscription ready." },
+    { id: "openai-compatible", label: "OpenAI-compatible / self-hosted", available: true,
+      message: "Synthetic explicitly configured Responses API endpoint." },
   ],
 };
 
@@ -95,21 +97,26 @@ test("AI providers: shared selection, readiness, request routing, persistence an
     await selection.selectOption("codex");
     assert.match(await analysis.locator(".ps-ai-provider [role=status]").innerText(), /Codex: Synthetic ChatGPT/);
     assert.doesNotMatch(await analysis.locator(".ps-ai-provider [role=status]").innerText(), /Azure|Foundry/);
+    await selection.selectOption("openai-compatible");
+    await page.getByRole("button", { name: "About", exact: true }).click();
+    const about = page.getByRole("dialog", { name: "About SecureDesignStudio", exact: true });
+    assert.match(await about.innerText(), /Selected AI provider: OpenAI-compatible \/ self-hosted.*Responses API/);
+    await about.getByRole("button", { name: "Close", exact: true }).click();
     await analysis.getByRole("button", { name: "Analyze model", exact: true }).click();
     await until(() => posts.length === 1, "review sent");
-    assert.equal(posts[0].provider, "codex");
+    assert.equal(posts[0].provider, "openai-compatible");
     assert.equal(posts[0].mode, "analyze");
     await analysis.getByRole("tab", { name: "Chat", exact: true }).click();
     await analysis.getByLabel("Ask about this model", { exact: true }).fill("Synthetic chat request");
     await analysis.getByRole("button", { name: "Send question", exact: true }).click();
     await analysis.getByText("Synthetic review.", { exact: true }).waitFor();
-    assert.equal(posts[1].provider, "codex");
+    assert.equal(posts[1].provider, "openai-compatible");
     assert.equal(posts[1].mode, "chat");
     await page.getByRole("button", { name: "File", exact: true }).click();
     await page.getByRole("menuitem", { name: /^Design with AI/ }).click();
     const designer = page.getByRole("dialog", { name: "Threat Model Designer", exact: true });
     const designerSelection = designer.getByLabel("AI provider", { exact: true });
-    assert.equal(await designerSelection.inputValue(), "codex");
+    assert.equal(await designerSelection.inputValue(), "openai-compatible");
     await designerSelection.selectOption("claude");
     assert.equal(await selection.inputValue(), "claude");
     await designer.getByLabel("What would you like to design or change?").fill("Synthetic clarification only");

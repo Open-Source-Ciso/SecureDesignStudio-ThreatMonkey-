@@ -13,8 +13,9 @@ or [AI review](user-guide.md#optional-review-the-same-sample-with-ai) when ready
 The AI Design Assistant is **bring-your-own-AI**. No model service ships with
 SecureDesignStudio, none is shared with you, and the app has no default AI
 service account. The optional AI launcher offers Azure
-OpenAI/Foundry, Claude Code, and Codex. Azure requires your authorized deployment;
-Claude and Codex use their official CLI with your eligible consumer subscription.
+OpenAI/Foundry, Claude Code, Codex, and an explicit OpenAI-compatible endpoint.
+Azure requires your authorized deployment;
+Claude and Codex use their official CLI with your eligible subscription.
 
 Use **Node.js 24 LTS** for local development. The Azure API's Identity SDK
 requires Node 22 or later; `staticwebapp.config.json` selects the supported
@@ -60,21 +61,85 @@ model content locally, so read the diagnostic data-handling guidance below.
 .\Start-SecureDesignStudio-WithAI.ps1 -Provider Azure
 .\Start-SecureDesignStudio-WithAI.ps1 -Provider Claude
 .\Start-SecureDesignStudio-WithAI.ps1 -Provider Codex
+.\Start-SecureDesignStudio-WithAI.ps1 -Provider OpenAICompatible
 ```
 
 Non-interactive PowerShell launchers must supply `-Provider`. Every option needs Node.js.
-Claude and Codex use a local Vite bridge and do not require Azure Functions Core
+Claude, Codex and OpenAI-compatible endpoints use a local Vite bridge and do not require Azure Functions Core
 Tools, the API package, or Azure credentials. Only Azure needs Functions Core
 Tools, Azure CLI, endpoint/deployment configuration, and Entra access. The Azure
 setup guide below is not a prerequisite for Claude or Codex.
 In Claude/Codex mode, the in-app provider selector switches between those two
 subscription CLIs; restart with `-Provider Azure` to use an Azure deployment.
+OpenAI-compatible endpoints remain unavailable unless explicitly chosen at startup.
 The status below the selector names only the selected provider. Unavailable
 alternatives are described under the collapsed **Other provider setup**
 disclosure; these notices do not change request routing.
 
+### OpenAI-compatible / self-hosted Responses API
+
+Choose this provider deliberately; SDS never repurposes Codex subscription
+credentials, reads Codex gateway configuration, or silently selects an endpoint.
+The endpoint must support **Responses API** requests with strict JSON-schema
+output. Chat Completions, Messages API, tool calls and incomplete/refused output
+are not accepted. Compatibility with a particular llama.cpp, vLLM or other
+server version needs separate acceptance testing; a configured status does not
+claim connectivity, authorization or inference success.
+
+Set these in the environment of the **local server process**, not browser/Vite
+configuration, a service file, or `api/local.settings.json`:
+
+```powershell
+$env:SDS_AI_BASE_URL = 'http://127.0.0.1:8000/v1'
+$env:SDS_AI_MODEL = '<your-model-id>'
+# If your server requires authentication, supply SDS_AI_API_KEY securely
+# in this process's environment. Do not paste real keys into scripts or history.
+.\Start-SecureDesignStudio-WithAI.ps1 -Provider OpenAICompatible
+```
+
+For direct npm startup, set `SDS_AI_PROVIDER=openai-compatible` together with
+`SDS_AI_BASE_URL`, `SDS_AI_MODEL` and optional `SDS_AI_API_KEY`, then run
+`npm run dev:ai:local`. On macOS/Linux use `export NAME=value`. The
+cross-platform `start:ai` launcher does not accept this provider; use this
+direct npm workflow or the Windows PowerShell command above. No CLI login,
+Azure identity or Functions host is needed. `npm run dev:ai` / `setup:ai`
+reject this provider before writing settings. The key is never returned in
+capabilities, embedded in a frontend build, or passed to other providers.
+An absent key sends no Authorization header; only use that with an endpoint
+whose authorization policy intentionally allows it.
+
+The configured base must be HTTPS, or HTTP with literal `127.0.0.1` / `[::1]`
+for a same-machine server. Use a root or `/v1` path, without URL credentials,
+queries or fragments; SDS appends `/responses`. Known metadata/link-local addresses
+are rejected. Redirects are not followed, TLS validation is not weakened, and
+provider errors are sanitized. Insecure Node TLS and Node environment-proxy
+overrides are rejected; no ambient proxy substitutes for the chosen endpoint.
+The **server operator** must authorize the exact
+destination and its DNS/network routing, certificate, key scope and data policy;
+this is not a browser-controlled arbitrary-URL proxy or automatic egress approval.
+Use a dedicated endpoint-scoped key and trusted DNS/network controls.
+
+The bridge requires direct same-origin loopback traffic on `localhost:5173`.
+Requests retain the shared context/guidance validation, 500,000-byte request
+limit, one active request, an 80-second timeout and a 1,000,000-byte response
+limit. Responses requests specify no tools, no streaming and `store:false`;
+SDS never executes model actions or persists prompts server-side unless you
+separately enable explicit content-debug logging. The endpoint
+operator, not `store:false`, controls actual provider retention. Both AI
+surfaces and **About** identify the selected provider and Responses API use.
+No local mode enables collaboration; ordinary `npm run dev` stays
+credential-free and does not install this bridge.
+
+### Install and sign in to a subscription CLI
+
 For Claude, install [Claude Code](https://code.claude.com/docs/en/setup), then run
-`claude auth login` and sign in with your Claude subscription. For Codex, install
+`claude auth login` and sign in with a **Pro, Max, Team or Enterprise** subscription.
+SDS requires `claude auth status` to report `loggedIn: true`,
+`authMethod: "claude.ai"` and one of those four `subscriptionType` values
+(case-insensitive). Unknown plans, API-key billing and non-`claude.ai` identities
+remain unsupported. Team and Enterprise eligibility does not bypass SDS's
+managed-configuration isolation checks.
+For Codex, install
 [Codex CLI](https://developers.openai.com/codex/cli), then run `codex login` and
 sign in with ChatGPT. CLI versions must support structured output and the safety
 options used by SDS. Unsupported versions fail rather than relaxing permissions.
@@ -141,6 +206,15 @@ shown as informational; it only selects the backend of the disabled shell tool.
 A feature reported as enabled by host or managed policy still blocks readiness.
 Run normal startup without `-DiagnoseProvider` only when readiness
 succeeds. Native discovery does not bypass any safety check.
+
+On Windows, Claude policy inspection uses the Windows PowerShell executable
+under the Windows system directory, without profiles, and the .NET registry
+API to check the `Settings` value in both HKLM and HKCU
+`SOFTWARE\Policies\ClaudeCode`. It does not parse localized `reg.exe` errors or
+read policy contents. Confirmed missing keys/values allow the check to proceed;
+present policy, access denial, unavailable/blocked PowerShell, timeouts and
+unexpected probe output block readiness. This does not bypass managed policy
+or weaken execution policy.
 
 If a Codex response is discarded, the error now identifies the event and
 recognized item type, and a bounded status when available. For example,
@@ -252,14 +326,15 @@ credential-free and starts neither the API nor an AI provider.
 **Data handling:** your prompts, included scenario context, catalog guidance
 (including authentication guidance for methods in use) and
 recent design conversation go to the selected provider. Use only information
-you are authorized to send; consumer data handling differs from an
-organization-managed Azure deployment. Read the provider's account controls and
+you are authorized to send; data handling depends on your provider and plan,
+including any organization controls for Claude Team or Enterprise. Read the
+provider's applicable terms and account controls and
 SDS's [request disclosure](advanced-configuration.md#what-is-sent-and-what-is-saved).
 No inference is made merely by launching or refreshing readiness.
 `-VerifyEndpoint` is an explicit Azure-only inference probe and can incur usage.
 Stopping or closing a browser request prevents its result from being applied.
 An already-running CLI may continue consuming allowance until completion or
-the bridge's 80-second inference timeout. Only one consumer CLI inference runs
+the bridge's 80-second inference timeout. Only one subscription CLI inference runs
 at a time.
 
 Nothing on this page is needed for ordinary modeling. Analysis, diagrams,

@@ -59,6 +59,9 @@ jobs:
             package-lock.json
             api/package-lock.json
 
+      - name: Check public package sources
+        run: node scripts/check-public-package-sources.mjs
+
       # Install scripts stay disabled. The only dependency with one is the
       # optional macOS `fsevents`; Vite falls back to polling without it.
       - name: Install (app)

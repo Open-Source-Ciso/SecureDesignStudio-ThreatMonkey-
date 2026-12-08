@@ -1,0 +1,64 @@
+# Build the standalone single-file HTML artifact on demand or on main pushes.
+# This produces a zero-dependency 2.9MB HTML file that consultants can download
+# and run locally in any browser without Node.js or cloud services.
+name: build-standalone
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'scripts/**'
+      - 'shared/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.ts'
+      - 'tsconfig.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: standalone-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Standalone HTML
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build single-file HTML
+        run: npm run build:single
+
+      - name: Rename and verify artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          v=$(node -p 'require("./package.json").version')
+          mkdir -p out
+          cp dist-single/index.html "out/ThreatMonkey-SecureDesignStudio-${v}-standalone.html"
+          cd out
+          sha256sum *.html > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload standalone HTML artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: threatmonkey-standalone-html
+          path: out/
+          retention-days: 90

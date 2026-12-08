@@ -245,3 +245,17 @@ test("libraries: profile classification preferences win over package defaults wi
   assert.equal(loadClassificationLibrary(storage, registry.classifications).library.defaultId, "EUII");
   assert.throws(() => persistClassificationLibrary(registry.classifications, registry.classifications, storage, registry.classifications), /changed in another tab/);
 });
+
+test("libraries: aws-cloud catalog validates and loads with all services and rules", async () => {
+  const awsPackage = JSON.parse(await readFile(new URL("../../libraries/aws-cloud/library.json", import.meta.url), "utf8"));
+  const validated = validateLibraryPackage(awsPackage);
+  assert.equal(validated.id, "awsCloud");
+  const registry = resolveLibraries([candidate(awsPackage, "libraries/aws-cloud")]);
+  assert.equal(registry.statuses[0].state, "loaded");
+  assert.ok(registry.nodes.some(node => node.id === "AwsLambda"));
+  assert.ok(registry.nodes.some(node => node.id === "AwsS3Bucket"));
+  assert.ok(registry.nodes.some(node => node.id === "AwsDynamoDb"));
+  assert.ok(registry.authentication.some(auth => auth.id === "AwsIamSigV4"));
+  assert.ok(registry.rules.some(rule => rule.id === "Aws_account_id_format"));
+});
+

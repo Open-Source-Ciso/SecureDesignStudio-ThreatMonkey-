@@ -25,7 +25,11 @@ import {
   captureDiagramPng,
   downloadDiagramPng,
   downloadReviewReport,
+  downloadBlob,
+  safeFileStem,
 } from "../reportExport";
+import { buildJiraCsv, JIRA_CSV_MIME } from "../jiraExport";
+import { buildReviewReportMarkdown } from "../markdownReportExport";
 import { SECURE_DESIGN_STUDIO_DOCUMENT_FORMAT } from "../documentFormat";
 import { DataModal } from "./DataModal";
 import { WorkItemsModal } from "./WorkItemsModal";
@@ -94,6 +98,8 @@ type CommandId =
   | "file.exportVsdx"
   | "file.exportImage"
   | "file.exportReport"
+  | "file.exportMarkdown"
+  | "file.exportJira"
   | "file.exportStandalone"
   | "scenario.new"
   | "scenario.duplicate"
@@ -182,6 +188,7 @@ export function Toolbar() {
     analyze,
     newDocument,
     importPrivacyManagerData,
+    assistantFindings,
     collab,
     joinRoom,
     leaveRoom,
@@ -789,6 +796,30 @@ export function Toolbar() {
       appVersion: __PS_VERSION__,
     });
     downloadReviewReport(html, documentFileName);
+  };
+
+  const onExportMarkdown = () => {
+    setOpenMenu(null);
+    closeCommandMenu();
+    if (!activeScenario) return;
+    const md = buildReviewReportMarkdown({
+      doc,
+      scenario: activeScenario,
+      findings: assistantFindings,
+      documentFileName,
+      appVersion: __PS_VERSION__,
+    });
+    const stem = safeFileStem(documentFileName);
+    const scenarioStem = activeScenario.name.toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+    downloadBlob(new Blob([md], { type: "text/markdown;charset=utf-8;" }), `${stem}-${scenarioStem}-report.md`);
+  };
+
+  const onExportJira = () => {
+    setOpenMenu(null);
+    closeCommandMenu();
+    const csv = buildJiraCsv(doc, assistantFindings, activeScenario?.id);
+    const stem = safeFileStem(documentFileName);
+    downloadBlob(new Blob([csv], { type: JIRA_CSV_MIME }), `${stem}-jira-issues.csv`);
   };
 
   // "Export as standalone HTML" — only available in the BUILD_SINGLE_FILE
@@ -1711,6 +1742,14 @@ export function Toolbar() {
         restoreFocus = false;
         void onExportReport();
         break;
+      case "file.exportMarkdown":
+        restoreFocus = false;
+        onExportMarkdown();
+        break;
+      case "file.exportJira":
+        restoreFocus = false;
+        onExportJira();
+        break;
       case "file.exportStandalone":
         if (__PS_SINGLE_FILE__) onExportStandaloneHtml();
         break;
@@ -2598,6 +2637,19 @@ export function Toolbar() {
                 onClick={() => executeCommand("file.exportReport")}
               >
                 Review report (.html)…
+              </button>
+              <button
+                role="menuitem"
+                disabled={!activeScenario}
+                onClick={() => executeCommand("file.exportMarkdown")}
+              >
+                Markdown report (.md)…
+              </button>
+              <button
+                role="menuitem"
+                onClick={() => executeCommand("file.exportJira")}
+              >
+                Jira issues (.csv)…
               </button>
             </div>
           )}

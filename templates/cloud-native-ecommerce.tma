@@ -1,0 +1,234 @@
+{
+  "format": "secure-design-studio-diagram",
+  "version": 2,
+  "view": {
+    "activeScenarioId": "s_checkout",
+    "filter": {
+      "text": "",
+      "category": null,
+      "severity": null,
+      "status": null,
+      "type": null,
+      "scope": "active"
+    }
+  },
+  "doc": {
+    "version": 1,
+    "authenticationDefinitions": [],
+    "protocolDefinitions": [],
+    "catalogDefinitions": [],
+    "nodeTypes": [],
+    "dataClassifications": [],
+    "scenarios": [
+      {
+        "id": "s_checkout",
+        "name": "01 Customer Checkout & Payment",
+        "description": "Cloud-native microservices e-commerce application processing customer checkout with external payment tokenization.",
+        "nodeIds": [
+          "n_buyer",
+          "n_waf",
+          "n_order_api",
+          "n_payment_gw",
+          "n_orders_db",
+          "n_event_queue"
+        ],
+        "edgeIds": [
+          "e_buyer_to_waf",
+          "e_waf_to_api",
+          "e_api_to_db",
+          "e_api_to_gw",
+          "e_api_to_queue"
+        ],
+        "boundaryIds": [
+          "b_public",
+          "b_app",
+          "b_cde"
+        ],
+        "edgeNumbers": {
+          "e_buyer_to_waf": 1,
+          "e_waf_to_api": 2,
+          "e_api_to_db": 3,
+          "e_api_to_gw": 4,
+          "e_api_to_queue": 5
+        },
+        "nodeData": {
+          "n_orders_db": {
+            "d_order_record": "Customer Content",
+            "d_cust_info": "EUII"
+          }
+        },
+        "edgeRequestData": {
+          "e_buyer_to_waf": ["d_cust_info", "d_card_token"],
+          "e_waf_to_api": ["d_cust_info", "d_card_token"],
+          "e_api_to_db": ["d_order_record", "d_cust_info"],
+          "e_api_to_gw": ["d_card_token"],
+          "e_api_to_queue": ["d_order_record"]
+        },
+        "edgeResponseData": {
+          "e_api_to_gw": ["d_order_record"],
+          "e_waf_to_api": ["d_order_record"],
+          "e_buyer_to_waf": ["d_order_record"]
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "id": "n_buyer",
+        "title": "Customer Web Browser",
+        "type": "generic.compute.host",
+        "description": "End user completing purchase on e-commerce storefront.",
+        "position": { "x": 100, "y": 200 }
+      },
+      {
+        "id": "n_waf",
+        "title": "Cloud WAF & Ingress Controller",
+        "type": "generic.compute.host",
+        "description": "Edge layer terminating TLS, filtering OWASP Top 10 web attacks, and routing traffic.",
+        "position": { "x": 350, "y": 200 }
+      },
+      {
+        "id": "n_order_api",
+        "title": "Checkout Microservice",
+        "type": "generic.compute.container",
+        "description": "Containerized service orchestrating cart conversion, price verification, and checkout.",
+        "position": { "x": 650, "y": 200 }
+      },
+      {
+        "id": "n_payment_gw",
+        "title": "Third-Party Payment Gateway",
+        "type": "generic.compute.host",
+        "description": "PCI-DSS Level 1 payment processor handling tokenization and card charge settlement.",
+        "position": { "x": 950, "y": 200 }
+      },
+      {
+        "id": "n_orders_db",
+        "title": "Orders & Customer Database",
+        "type": "generic.compute.host",
+        "description": "Relational database maintaining customer purchase history and order status.",
+        "position": { "x": 650, "y": 420 }
+      },
+      {
+        "id": "n_event_queue",
+        "title": "Fulfillment Event Queue",
+        "type": "generic.compute.host",
+        "description": "Message queue dispatching asynchronous order fulfillment and notification events.",
+        "position": { "x": 950, "y": 420 }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e_buyer_to_waf",
+        "title": "Submit Checkout",
+        "source": "n_buyer",
+        "target": "n_waf",
+        "description": "HTTPS POST carrying customer delivery details and single-use payment token.",
+        "authenticationType": "BearerToken",
+        "protocolId": "https"
+      },
+      {
+        "id": "e_waf_to_api",
+        "title": "Forward Validated Checkout",
+        "source": "n_waf",
+        "target": "n_order_api",
+        "description": "Forwarded request to cluster ingress with client IP header.",
+        "authenticationType": "MutualTls",
+        "protocolId": "https"
+      },
+      {
+        "id": "e_api_to_db",
+        "title": "Create Pending Order",
+        "source": "n_order_api",
+        "target": "n_orders_db",
+        "description": "Atomic database transaction creating pending order state.",
+        "authenticationType": "ManagedIdentity",
+        "protocolId": "https"
+      },
+      {
+        "id": "e_api_to_gw",
+        "title": "Authorize & Settle Charge",
+        "source": "n_order_api",
+        "target": "n_payment_gw",
+        "description": "Direct mTLS API call exchanging single-use payment token for charge confirmation.",
+        "authenticationType": "ApiKey",
+        "protocolId": "https"
+      },
+      {
+        "id": "e_api_to_queue",
+        "title": "Publish OrderCreated Event",
+        "source": "n_order_api",
+        "target": "n_event_queue",
+        "description": "Asynchronous event notifying shipping and invoice systems.",
+        "authenticationType": "MutualTls",
+        "protocolId": "https"
+      }
+    ],
+    "boundaries": [
+      {
+        "id": "b_public",
+        "title": "Public DMZ",
+        "type": "security",
+        "nodeIds": ["n_waf"]
+      },
+      {
+        "id": "b_app",
+        "title": "Application Private Subnet",
+        "type": "security",
+        "nodeIds": ["n_order_api", "n_orders_db", "n_event_queue"]
+      },
+      {
+        "id": "b_cde",
+        "title": "External PCI-DSS Partner Boundary",
+        "type": "security",
+        "nodeIds": ["n_payment_gw"]
+      }
+    ],
+    "data": [
+      {
+        "id": "d_cust_info",
+        "name": "Customer Contact & Shipping Address",
+        "classification": "EUII",
+        "sample": "Jane Doe, 123 Main St, New York, NY"
+      },
+      {
+        "id": "d_card_token",
+        "name": "Single-Use Payment Token",
+        "classification": "Customer Content",
+        "sample": "tok_1N4xxxxxx"
+      },
+      {
+        "id": "d_order_record",
+        "name": "Order Line Items & Financial Summary",
+        "classification": "Customer Content",
+        "sample": "Order #48291, Total: $149.99"
+      }
+    ],
+    "issues": [
+      {
+        "id": "iss_pci_01",
+        "title": "PCI-DSS Scope Limitation: Ensure Zero PAN Ingestion",
+        "description": "Verify that raw credit card numbers (PAN) never touch the Checkout Microservice memory, disk, or logs. Client browser must tokenize directly with Payment Gateway using hosted fields.",
+        "status": "Active",
+        "targetKind": "node",
+        "targetId": "n_order_api",
+        "scenarioIds": ["s_checkout"],
+        "createdAt": 1702000000000,
+        "replies": [],
+        "resolutionLink": "https://www.pcisecuritystandards.org/"
+      },
+      {
+        "id": "iss_pci_02",
+        "title": "Payment Idempotency & Replay Protection",
+        "description": "API call to Payment Gateway must generate and send a unique idempotent request ID (UUID) to prevent double billing if network timeout causes client retry.",
+        "status": "Active",
+        "targetKind": "edge",
+        "targetId": "e_api_to_gw",
+        "scenarioIds": ["s_checkout"],
+        "createdAt": 1702000000000,
+        "replies": [],
+        "resolutionLink": "https://stripe.com/docs/api/idempotent_requests"
+      }
+    ],
+    "comments": [],
+    "workItems": []
+  }
+}

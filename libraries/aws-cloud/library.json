@@ -1,0 +1,238 @@
+{
+  "format": "secure-design-studio-library",
+  "apiVersion": 1,
+  "id": "awsCloud",
+  "name": "Amazon Web Services (AWS) Architecture Catalog",
+  "version": "1.0.0",
+  "dependencies": [],
+  "overrides": [],
+  "catalogs": {
+    "authentication": [
+      {
+        "id": "AwsIamSigV4",
+        "label": "AWS IAM SigV4",
+        "description": "Authenticates API requests using AWS Signature Version 4 signing protocol with IAM user, role, or temporary STS credentials.",
+        "shortLabel": "SigV4"
+      },
+      {
+        "id": "AwsCognitoToken",
+        "label": "AWS Cognito User Pool JWT",
+        "description": "Authenticates client users using JSON Web Tokens (ID or Access tokens) issued by an Amazon Cognito User Pool.",
+        "shortLabel": "Cognito JWT"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "AwsLambda",
+        "label": "AWS Lambda",
+        "definition": {
+          "serviceTreeId": "",
+          "endpointRegex": "^https?:\\/\\/.*\\.lambda\\.[a-z0-9-]+\\.amazonaws\\.com(?:\\/.*)?$",
+          "allowedAuthMethods": [
+            { "id": "AwsIamSigV4", "status": "Allowed" }
+          ],
+          "allowedDataTypes": [
+            { "id": "*", "retention": "*", "action": "Allow" }
+          ],
+          "description": "Serverless event-driven compute execution environment. Review execution IAM role permissions and VPC networking.",
+          "category": "AWS / Compute",
+          "defaultDfdRole": "Process",
+          "icon": "neutral/function.svg",
+          "catalogSource": "AWS",
+          "documentationUrl": "https://docs.aws.amazon.com/lambda/",
+          "templateHints": [".amazonaws.com", "lambda"],
+          "aiDesignGuidance": {
+            "content": "Context\nAWS Lambda runs serverless functions in an AWS-managed container environment triggered by events (API Gateway, SQS, S3, EventBridge).\n\nRisks\nPrivilege escalation via overly permissive execution roles; unhandled event injection from untrusted triggers; function timeout and concurrency starvation; credential exposure in environment variables.\n\nControls to verify\nConfirm IAM execution role follows least privilege; verify environment variables are encrypted with customer-managed KMS keys; confirm reserved concurrency limits are configured to mitigate DoS.",
+            "sources": [
+              "https://docs.aws.amazon.com/lambda/latest/dg/lambda-security.html",
+              "https://cheatsheetseries.owasp.org/cheatsheets/Serverless_Security_Cheat_Sheet.html"
+            ],
+            "revision": 1,
+            "updatedOn": "2026-12-08"
+          }
+        }
+      },
+      {
+        "id": "AwsS3Bucket",
+        "label": "Amazon S3 Bucket",
+        "definition": {
+          "serviceTreeId": "",
+          "endpointRegex": "^https?:\\/\\/.*\\.s3[.-][a-z0-9-]*\\.amazonaws\\.com(?:\\/.*)?$",
+          "allowedAuthMethods": [
+            { "id": "AwsIamSigV4", "status": "Allowed" }
+          ],
+          "allowedDataTypes": [
+            { "id": "*", "retention": "*", "action": "Allow" }
+          ],
+          "description": "Object storage bucket for data, files, and backups. Review public access blocks, bucket policies, and default encryption.",
+          "category": "AWS / Storage",
+          "defaultDfdRole": "DataStore",
+          "icon": "neutral/object-storage.svg",
+          "catalogSource": "AWS",
+          "documentationUrl": "https://docs.aws.amazon.com/s3/",
+          "templateHints": [".s3.amazonaws.com", "s3"],
+          "aiDesignGuidance": {
+            "content": "Context\nAmazon S3 stores structured or unstructured objects in buckets across regions.\n\nRisks\nUnintentional public read/write access; data leakage via missing bucket policies; unauthorized tampering or deletion without object versioning; missing encryption at rest.\n\nControls to verify\nConfirm S3 Block Public Access is enabled at bucket and account levels; require SSE-KMS encryption; enable S3 Object Lock or Versioning for tamper resistance; enforce TLS via aws:SecureTransport policy condition.",
+            "sources": [
+              "https://docs.aws.amazon.com/AmazonS3/latest/userguide/security-best-practices.html"
+            ],
+            "revision": 1,
+            "updatedOn": "2026-12-08"
+          }
+        }
+      },
+      {
+        "id": "AwsDynamoDb",
+        "label": "Amazon DynamoDB",
+        "definition": {
+          "serviceTreeId": "",
+          "endpointRegex": "^https?:\\/\\/dynamodb\\.[a-z0-9-]+\\.amazonaws\\.com(?:\\/.*)?$",
+          "allowedAuthMethods": [
+            { "id": "AwsIamSigV4", "status": "Allowed" }
+          ],
+          "allowedDataTypes": [
+            { "id": "*", "retention": "*", "action": "Allow" }
+          ],
+          "description": "Managed NoSQL key-value and document database with single-digit millisecond latency.",
+          "category": "AWS / Database",
+          "defaultDfdRole": "DataStore",
+          "icon": "neutral/nosql.svg",
+          "catalogSource": "AWS",
+          "documentationUrl": "https://docs.aws.amazon.com/dynamodb/",
+          "templateHints": ["dynamodb.amazonaws.com", "dynamodb"],
+          "aiDesignGuidance": {
+            "content": "Context\nAmazon DynamoDB is a managed multi-region NoSQL database service.\n\nRisks\nExcessive read/write permissions granted by broad IAM policies; data leakage through unencrypted tables; denial of service via read/write capacity exhaustion.\n\nControls to verify\nVerify IAM policy scopes access to specific table ARNs and condition keys (e.g. LeadingKeys for tenant isolation); confirm KMS encryption at rest; enable point-in-time recovery (PITR).",
+            "sources": [
+              "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/security.html"
+            ],
+            "revision": 1,
+            "updatedOn": "2026-12-08"
+          }
+        }
+      },
+      {
+        "id": "AwsRdsInstance",
+        "label": "Amazon RDS",
+        "definition": {
+          "serviceTreeId": "",
+          "endpointRegex": "^https?:\\/\\/.*\\.rds\\.[a-z0-9-]+\\.amazonaws\\.com(?:\\/.*)?$",
+          "allowedAuthMethods": [
+            { "id": "AwsIamSigV4", "status": "Allowed" }
+          ],
+          "allowedDataTypes": [
+            { "id": "*", "retention": "*", "action": "Allow" }
+          ],
+          "description": "Managed relational database engine (PostgreSQL, MySQL, Aurora, SQL Server).",
+          "category": "AWS / Database",
+          "defaultDfdRole": "DataStore",
+          "icon": "neutral/database.svg",
+          "catalogSource": "AWS",
+          "documentationUrl": "https://docs.aws.amazon.com/rds/",
+          "templateHints": [".rds.amazonaws.com", "rds"]
+        }
+      },
+      {
+        "id": "AwsApiGateway",
+        "label": "Amazon API Gateway",
+        "definition": {
+          "serviceTreeId": "",
+          "endpointRegex": "^https?:\\/\\/.*\\.execute-api\\.[a-z0-9-]+\\.amazonaws\\.com(?:\\/.*)?$",
+          "allowedAuthMethods": [
+            { "id": "AwsIamSigV4", "status": "Allowed" },
+            { "id": "AwsCognitoToken", "status": "Allowed" }
+          ],
+          "allowedDataTypes": [
+            { "id": "*", "retention": "*", "action": "Allow" }
+          ],
+          "description": "Managed API ingress layer handling request routing, rate limiting, and authorizer validation.",
+          "category": "AWS / Integration",
+          "defaultDfdRole": "Process",
+          "icon": "neutral/api.svg",
+          "catalogSource": "AWS",
+          "documentationUrl": "https://docs.aws.amazon.com/apigateway/",
+          "templateHints": [".execute-api.", "apigateway"]
+        }
+      },
+      {
+        "id": "AwsKms",
+        "label": "AWS KMS",
+        "definition": {
+          "serviceTreeId": "",
+          "endpointRegex": "^https?:\\/\\/kms\\.[a-z0-9-]+\\.amazonaws\\.com(?:\\/.*)?$",
+          "allowedAuthMethods": [
+            { "id": "AwsIamSigV4", "status": "Allowed" }
+          ],
+          "allowedDataTypes": [
+            { "id": "*", "retention": "*", "action": "Allow" }
+          ],
+          "description": "Hardware security module backed key management service for symmetric and asymmetric encryption.",
+          "category": "AWS / Security",
+          "defaultDfdRole": "Process",
+          "icon": "neutral/vault.svg",
+          "catalogSource": "AWS",
+          "documentationUrl": "https://docs.aws.amazon.com/kms/",
+          "templateHints": ["kms.amazonaws.com", "kms"]
+        }
+      },
+      {
+        "id": "AwsSqs",
+        "label": "Amazon SQS",
+        "definition": {
+          "serviceTreeId": "",
+          "endpointRegex": "^https?:\\/\\/sqs\\.[a-z0-9-]+\\.amazonaws\\.com(?:\\/.*)?$",
+          "allowedAuthMethods": [
+            { "id": "AwsIamSigV4", "status": "Allowed" }
+          ],
+          "allowedDataTypes": [
+            { "id": "*", "retention": "*", "action": "Allow" }
+          ],
+          "description": "Distributed message queue decoupling asynchronous producers and consumers.",
+          "category": "AWS / Integration",
+          "defaultDfdRole": "DataStore",
+          "icon": "neutral/queue.svg",
+          "catalogSource": "AWS",
+          "documentationUrl": "https://docs.aws.amazon.com/sqs/",
+          "templateHints": ["sqs.amazonaws.com", "sqs"]
+        }
+      }
+    ],
+    "taxonomy": [
+      { "kind": "securityBoundary", "id": "AwsVpcBoundary", "label": "AWS VPC Boundary" },
+      { "kind": "securityBoundary", "id": "AwsAccountBoundary", "label": "AWS Account Boundary" }
+    ]
+  },
+  "fields": [
+    {
+      "id": "aws.account_id",
+      "target": "node",
+      "storage": "metadata",
+      "label": "AWS Account ID",
+      "description": "12-digit AWS Account ID hosting this resource."
+    },
+    {
+      "id": "aws.iam_role",
+      "target": "node",
+      "storage": "metadata",
+      "label": "IAM Role ARN",
+      "description": "IAM execution role assumed by this component."
+    }
+  ],
+  "rules": [
+    {
+      "id": "Aws_account_id_format",
+      "target": "node",
+      "fieldId": "aws.account_id",
+      "check": "required",
+      "title": "AWS Account ID is missing",
+      "description": "Specify the 12-digit AWS Account ID to establish cloud asset ownership and boundary isolation."
+    }
+  ],
+  "help": [
+    {
+      "id": "endpoint-import.aws-instructions",
+      "title": "AWS Endpoint Modeling Guidelines",
+      "text": "AWS regional endpoints follow standard patterns: service.region.amazonaws.com or bucket-name.s3.region.amazonaws.com. Enforce IAM SigV4 and TLS 1.3 across all boundary traversals.",
+      "url": "https://docs.aws.amazon.com/general/latest/gr/aws-service-information.html"
+    }
+  ]
+}

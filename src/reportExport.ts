@@ -27,7 +27,7 @@ function escapeHtml(value: unknown): string {
     .replaceAll("'", "&#39;");
 }
 
-function safeFileStem(value: string): string {
+export function safeFileStem(value: string): string {
   return (
     value
       .replace(/\.tma$/i, "")

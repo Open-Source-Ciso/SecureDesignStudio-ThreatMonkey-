@@ -1,0 +1,237 @@
+{
+  "format": "secure-design-studio-diagram",
+  "version": 2,
+  "view": {
+    "activeScenarioId": "s_rag_query",
+    "filter": {
+      "text": "",
+      "category": null,
+      "severity": null,
+      "status": null,
+      "type": null,
+      "scope": "active"
+    }
+  },
+  "doc": {
+    "version": 1,
+    "authenticationDefinitions": [],
+    "protocolDefinitions": [],
+    "catalogDefinitions": [],
+    "nodeTypes": [],
+    "dataClassifications": [],
+    "scenarios": [
+      {
+        "id": "s_rag_query",
+        "name": "01 Enterprise RAG Architecture",
+        "description": "Enterprise Retrieval-Augmented Generation (RAG) architecture connecting enterprise users to vectorized corporate knowledge and foundational LLM inference.",
+        "nodeIds": [
+          "n_user",
+          "n_gateway",
+          "n_orchestrator",
+          "n_vector_db",
+          "n_llm",
+          "n_audit_logs"
+        ],
+        "edgeIds": [
+          "e_user_to_gw",
+          "e_gw_to_orch",
+          "e_orch_to_vector",
+          "e_orch_to_llm",
+          "e_orch_to_audit"
+        ],
+        "boundaryIds": [
+          "b_corp",
+          "b_ai_enclave",
+          "b_external_ai"
+        ],
+        "edgeNumbers": {
+          "e_user_to_gw": 1,
+          "e_gw_to_orch": 2,
+          "e_orch_to_vector": 3,
+          "e_orch_to_llm": 4,
+          "e_orch_to_audit": 5
+        },
+        "nodeData": {
+          "n_vector_db": {
+            "d_vector_chunks": "Customer Content"
+          },
+          "n_audit_logs": {
+            "d_user_prompt": "EUII"
+          }
+        },
+        "edgeRequestData": {
+          "e_user_to_gw": ["d_user_prompt"],
+          "e_gw_to_orch": ["d_user_prompt"],
+          "e_orch_to_vector": ["d_user_prompt"],
+          "e_orch_to_llm": ["d_user_prompt", "d_vector_chunks"],
+          "e_orch_to_audit": ["d_user_prompt"]
+        },
+        "edgeResponseData": {
+          "e_orch_to_vector": ["d_vector_chunks"],
+          "e_orch_to_llm": ["d_llm_response"],
+          "e_gw_to_orch": ["d_llm_response"],
+          "e_user_to_gw": ["d_llm_response"]
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "id": "n_user",
+        "title": "Enterprise User",
+        "type": "generic.compute.host",
+        "description": "Authenticated corporate employee querying knowledge assistant.",
+        "position": { "x": 100, "y": 200 }
+      },
+      {
+        "id": "n_gateway",
+        "title": "API Gateway & Reverse Proxy",
+        "type": "generic.compute.host",
+        "description": "Ingress reverse proxy enforcing OIDC authentication, WAF checks, and rate limiting.",
+        "position": { "x": 350, "y": 200 }
+      },
+      {
+        "id": "n_orchestrator",
+        "title": "RAG Orchestration Service",
+        "type": "generic.compute.container",
+        "description": "Application service managing prompt templates, semantic search, and context assembly.",
+        "position": { "x": 650, "y": 200 }
+      },
+      {
+        "id": "n_vector_db",
+        "title": "Vector Knowledge Base",
+        "type": "generic.compute.host",
+        "description": "Vector store containing enterprise document embeddings and chunk-level metadata.",
+        "position": { "x": 650, "y": 420 }
+      },
+      {
+        "id": "n_llm",
+        "title": "Foundational LLM Service",
+        "type": "generic.compute.host",
+        "description": "Managed cloud LLM inference endpoint (Azure OpenAI / Anthropic / Bedrock).",
+        "position": { "x": 950, "y": 200 }
+      },
+      {
+        "id": "n_audit_logs",
+        "title": "Prompt & Audit Telemetry",
+        "type": "generic.compute.host",
+        "description": "Centralized tamper-evident audit store recording prompt metadata and token metrics.",
+        "position": { "x": 950, "y": 420 }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e_user_to_gw",
+        "title": "Submit User Query",
+        "source": "n_user",
+        "target": "n_gateway",
+        "description": "HTTPS request carrying user query and bearer OAuth2 token.",
+        "authenticationType": "BearerToken",
+        "protocolId": "https"
+      },
+      {
+        "id": "e_gw_to_orch",
+        "title": "Forward Authorized Request",
+        "source": "n_gateway",
+        "target": "n_orchestrator",
+        "description": "Internal mTLS call with verified user identity context.",
+        "authenticationType": "MutualTls",
+        "protocolId": "https"
+      },
+      {
+        "id": "e_orch_to_vector",
+        "title": "Similarity Search & Chunk Retrieval",
+        "source": "n_orchestrator",
+        "target": "n_vector_db",
+        "description": "Query vector store with user ACL filters to prevent cross-tenant data leakage.",
+        "authenticationType": "ApiKey",
+        "protocolId": "https"
+      },
+      {
+        "id": "e_orch_to_llm",
+        "title": "LLM Inference Call",
+        "source": "n_orchestrator",
+        "target": "n_llm",
+        "description": "Augmented system prompt sent to foundational LLM with zero data retention guarantee.",
+        "authenticationType": "ApiKey",
+        "protocolId": "https"
+      },
+      {
+        "id": "e_orch_to_audit",
+        "title": "Write Audit Telemetry",
+        "source": "n_orchestrator",
+        "target": "n_audit_logs",
+        "description": "Sanitized prompt metrics logged without exposing PII.",
+        "authenticationType": "MutualTls",
+        "protocolId": "https"
+      }
+    ],
+    "boundaries": [
+      {
+        "id": "b_corp",
+        "title": "Corporate Network DMZ",
+        "type": "security",
+        "nodeIds": ["n_gateway"]
+      },
+      {
+        "id": "b_ai_enclave",
+        "title": "AI Workload Enclave (Private Subnet)",
+        "type": "security",
+        "nodeIds": ["n_orchestrator", "n_vector_db", "n_audit_logs"]
+      },
+      {
+        "id": "b_external_ai",
+        "title": "Cloud LLM Provider Boundary",
+        "type": "security",
+        "nodeIds": ["n_llm"]
+      }
+    ],
+    "data": [
+      {
+        "id": "d_user_prompt",
+        "name": "User Query Prompt",
+        "classification": "EUII",
+        "sample": "Summarize internal product strategy and competitor benchmarks"
+      },
+      {
+        "id": "d_vector_chunks",
+        "name": "Document Knowledge Chunks",
+        "classification": "Customer Content",
+        "sample": "Internal engineering architecture and confidential design specs"
+      },
+      {
+        "id": "d_llm_response",
+        "name": "Synthesized AI Answer",
+        "classification": "Customer Content",
+        "sample": "Executive summary with cited references"
+      }
+    ],
+    "issues": [
+      {
+        "id": "iss_rag_01",
+        "title": "OWASP LLM01: Indirect Prompt Injection in Retrieved Chunks",
+        "description": "Unsanitized third-party document chunks indexed in the vector database can contain adversarial instructions that override system guardrails when passed into the LLM context window.",
+        "status": "Active",
+        "targetKind": "node",
+        "targetId": "n_orchestrator",
+        "scenarioIds": ["s_rag_query"],
+        "createdAt": 1702000000000,
+        "replies": [],
+        "resolutionLink": "https://genai.owasp.org/llmrisk/llm01-prompt-injection/"
+      },
+      {
+        "id": "iss_rag_02",
+        "title": "OWASP LLM06: Excessive Agency & Vector Store Authorization Bypass",
+        "description": "Vector searches must enforce document-level Access Control Lists (ACLs) matching the requesting user's security groups, preventing unauthorized retrieval of restricted internal records.",
+        "status": "Active",
+        "targetKind": "node",
+        "targetId": "n_vector_db",
+        "scenarioIds": ["s_rag_query"],
+        "createdAt": 1702000000000,
+        "replies": [],
+        "resolutionLink": "https://genai.owasp.org/llmrisk/llm06-sensitive-information-disclosure/"
+      }
+    ],
+    "comments": [],
+    "workItems": []
+  }
+}
